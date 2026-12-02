@@ -1041,6 +1041,7 @@ LU9685 离线时 `/api/servo` 返回 400；自动比赛运行中，手动执行�
          "tol":8,"minconf":10,"maxiter":5,"xsign":1,"ysign":1,"nudge":25.0,"asps":3200.0,
          "tspeed":60,"tms":1000,
          "senter":150,"sstep":150,"sexit":-450,"tenter":150,"tstep":150,
+         "tvis":1,"tcx":320,"tcy":240,"ttol":12,"tstepms":120,"tmax":40,"tdir":1,
          "sblack":6,"sconfirm":2,"sclear":3,"srearm":3,"sinterval":800}
 }
 ```
@@ -1082,6 +1083,9 @@ LU9685 离线时 `/api/servo` 返回 400；自动比赛运行中，手动执行�
 | `cfg.senter/sstep/sexit` | 物料区盲走距离 mm：横线→首料、物料间距、抓完 3 个回线（可为负） |
 | `cfg.tenter/tstep` | 靶环区盲走距离 mm：横线→首环、靶环间距 |
 | `cfg.gopenms/gclosems` | 旧连续夹爪字段，保留兼容但**已不生效**（CH8 现为位置舵机） |
+| `cfg.tvis` | 1 = 物料盘用 K230 黑胶带视觉分度；0 = 保底定时 120° |
+| `cfg.tcx/tcy/ttol` | 黑胶带目标像素与居中容差 |
+| `cfg.tstepms/tmax/tdir` | 单次慢转脉冲 ms / 最大修正步数 / 搜索方向 ±1 |
 | `cfg.*` | 其他标定值，字段名与 `/api/competition/config` 一致 |
 
 ### 4.15 `settings.h` —— 调参参数持久化

@@ -70,6 +70,15 @@ typedef struct {
     int32_t source_exit_mm;
     int32_t target_enter_mm;
     int32_t target_step_mm;
+    /* 物料盘视觉分度：K230 检测槽中心黑胶带，ESP 小步转 MG90S 直到居中。
+       关掉则退回原来的定时 120° 分度。 */
+    uint8_t tray_vision_enable;
+    uint16_t tray_target_cx;
+    uint16_t tray_target_cy;
+    uint16_t tray_tolerance_px;
+    uint16_t tray_step_ms;
+    uint8_t tray_max_steps;
+    int8_t tray_dir_sign;
     station_detector_config_t station;
 } competition_config_t;
 

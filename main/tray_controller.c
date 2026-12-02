@@ -18,6 +18,7 @@
 static SemaphoreHandle_t s_mux;
 static tray_status_t s_tray;
 static bool s_settling;
+static bool s_vision_index;   /* 视觉分度中：禁用定时 update 的自动推进 */
 static int64_t s_settle_until_ms;
 
 static int64_t now_ms(void)
@@ -165,9 +166,51 @@ esp_err_t tray_controller_start_to(uint8_t target_slot)
     return result;
 }
 
+esp_err_t tray_controller_begin_vision_index(void)
+{
+    if (!tray_lock()) {
+        return ESP_ERR_TIMEOUT;
+    }
+    esp_err_t result = ESP_OK;
+    if (!s_tray.zero_valid || busy_locked()) {
+        result = ESP_ERR_INVALID_STATE;
+    } else {
+        s_vision_index = true;
+        s_settling = false;
+        s_tray.target_slot = (uint8_t)((s_tray.current_slot + 1) % TRAY_SLOT_COUNT);
+        s_tray.motion = TRAY_MOTION_RUNNING;
+        s_tray.last_error = ESP_OK;
+    }
+    tray_unlock();
+    return result;
+}
+
+esp_err_t tray_controller_complete_vision_index(void)
+{
+    if (!tray_lock()) {
+        return ESP_ERR_TIMEOUT;
+    }
+    esp_err_t result = ESP_OK;
+    if (!s_vision_index) {
+        result = ESP_ERR_INVALID_STATE;
+    } else {
+        s_vision_index = false;
+        s_settling = false;
+        s_tray.current_slot = (uint8_t)((s_tray.current_slot + 1) % TRAY_SLOT_COUNT);
+        s_tray.motion = TRAY_MOTION_DONE;
+    }
+    tray_unlock();
+    return result;
+}
+
 void tray_controller_update(void)
 {
     if (!tray_lock()) {
+        return;
+    }
+    if (s_vision_index) {
+        /* 视觉闭环分度由比赛状态机推进，定时 update 不参与 */
+        tray_unlock();
         return;
     }
     if (s_tray.motion != TRAY_MOTION_RUNNING) {
@@ -213,6 +256,7 @@ void tray_controller_abort(void)
     }
     lu9685_pulse_cancel(LU9685_CH_TRAY);
     s_settling = false;
+    s_vision_index = false;
     s_tray.motion = TRAY_MOTION_IDLE;
     s_tray.zero_valid = false;
     tray_unlock();

@@ -365,6 +365,13 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
         <label class="field">抓完 3 个回线 mm<input type="number" data-cfg="sexit"></label>
         <label class="field">靶环：横线→首环 mm<input type="number" data-cfg="tenter"></label>
         <label class="field">靶环间距 mm<input type="number" data-cfg="tstep"></label>
+        <label class="field">托盘视觉分度 0/1<input type="number" data-cfg="tvis"></label>
+        <label class="field">胶带目标 X px<input type="number" data-cfg="tcx"></label>
+        <label class="field">胶带目标 Y px<input type="number" data-cfg="tcy"></label>
+        <label class="field">居中容差 px<input type="number" data-cfg="ttol"></label>
+        <label class="field">单次慢转 ms<input type="number" data-cfg="tstepms"></label>
+        <label class="field">最大修正步数<input type="number" data-cfg="tmax"></label>
+        <label class="field">托盘方向 ±1<input type="number" data-cfg="tdir"></label>
         <label class="field">横线最少黑探头<input type="number" data-cfg="sblack"></label>
         <label class="field">横线确认帧数<input type="number" data-cfg="sconfirm"></label>
         <label class="field">离站最多黑探头<input type="number" data-cfg="sclear"></label>

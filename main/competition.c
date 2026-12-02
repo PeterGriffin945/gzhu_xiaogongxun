@@ -28,6 +28,9 @@
 #define COMPETITION_LINE_LOST_TIMEOUT_MS 3000
 /* 盲走单段最长等待：最长 5m、约 0.25m/s，再留足加减速余量 */
 #define COMPETITION_BLIND_TIMEOUT_MS 25000
+/* 物料盘视觉分度：最长搜索时间与每次小脉冲后的等待 */
+#define COMPETITION_TRAY_VISION_TIMEOUT_MS 15000
+#define COMPETITION_TRAY_VISION_SETTLE_MS 250
 /* 1 = 比赛全自动（检测到站点直接进入识别/对位/抓放）；
    0 = 调试用“逢站点停车，等待网页执行/跳过”。 */
 #define COMPETITION_AUTO_MODE 1
@@ -67,6 +70,14 @@ static int64_t s_line_seen_ms;
 /* 盲走：离开黑线去物料/靶环，或抓完 3 个后回到黑线 */
 static int32_t s_blind_mm;
 static competition_state_t s_blind_next_state = COMPETITION_MANUAL;
+
+/* 物料盘视觉分度状态 */
+static bool s_tray_vision_active;
+static uint8_t s_tray_vision_steps;
+static int64_t s_tray_vision_started_ms;
+static int64_t s_tray_vision_wait_until_ms;
+static int64_t s_tray_vision_last_pulse_end_ms;
+static bool s_tray_vision_need_leave;
 
 /* 半自动调试抓取：无锁标志供 Web 手动命令查询，暂停计时不计入 6 分钟总时限 */
 static volatile bool s_debug_mode = (COMPETITION_AUTO_MODE == 0);
@@ -124,6 +135,13 @@ static void default_config(competition_config_t *config)
         .source_exit_mm = -450,      /* 抓完 3 个回黑线（通常 ≈ -(enter+2*step)） */
         .target_enter_mm = 150,      /* 横线 → 第一个靶环 */
         .target_step_mm = 150,       /* 靶环间距 */
+        .tray_vision_enable = 1,     /* 用 K230 黑胶带闭环分度 */
+        .tray_target_cx = 320,
+        .tray_target_cy = 240,
+        .tray_tolerance_px = 12,
+        .tray_step_ms = 120,
+        .tray_max_steps = 40,
+        .tray_dir_sign = 1,
     };
     station_detector_t detector;
     station_detector_init(&detector);
@@ -176,6 +194,15 @@ static bool valid_config(const competition_config_t *config)
         config->target_step_mm > 5000) {
         return false;
     }
+    if (config->tray_vision_enable) {
+        if (config->tray_target_cx >= 640 || config->tray_target_cy >= 480 ||
+            config->tray_tolerance_px < 2 || config->tray_tolerance_px > 100 ||
+            config->tray_step_ms < 30 || config->tray_step_ms > 500 ||
+            config->tray_max_steps < 1 || config->tray_max_steps > 100 ||
+            (config->tray_dir_sign != 1 && config->tray_dir_sign != -1)) {
+            return false;
+        }
+    }
     const station_detector_config_t *station = &config->station;
     return station->min_black >= 2 && station->min_black <= 8 &&
            station->confirm_frames >= 1 && station->confirm_frames <= 10 &&
@@ -226,6 +253,8 @@ static void abort_locked(competition_error_t error)
     s_resume_crossing = false;
     s_pause_kind = DEBUG_STATION_NONE;
     s_z_zero_valid = false;
+    s_tray_vision_active = false;
+    s_tray_vision_steps = 0;
     manipulator_abort();
     chassis_stop();
     tray_controller_abort();
@@ -243,6 +272,8 @@ static void finish_locked(void)
     s_resume_pending = false;
     s_resume_crossing = false;
     s_pause_kind = DEBUG_STATION_NONE;
+    s_tray_vision_active = false;
+    s_tray_vision_steps = 0;
     chassis_stop();
     lu9685_pulse_stop_all();
     k230_link_set_mode(VISION_MODE_IDLE);
@@ -325,7 +356,22 @@ static bool enter_state(void)
             err = manipulator_start(MANIPULATOR_OP_PICK_AND_LOAD);
             break;
         case COMPETITION_SOURCE_INDEX:
-            err = tray_controller_start_next();
+            /* 有视觉且 K230 在线：用槽中心黑胶带闭环分度；否则退回定时 120° */
+            if (s_config.tray_vision_enable && k230_link_online() &&
+                k230_link_set_mode(VISION_MODE_TRAY) == ESP_OK) {
+                if (tray_controller_begin_vision_index() != ESP_OK) {
+                    abort_locked(COMPETITION_ERROR_TRAY);
+                    return false;
+                }
+                s_tray_vision_active = true;
+                s_tray_vision_steps = 0;
+                s_tray_vision_started_ms = now_ms();
+                s_tray_vision_wait_until_ms = now_ms() + 150;
+                s_tray_vision_last_pulse_end_ms = 0;
+                s_tray_vision_need_leave = false;
+            } else {
+                err = tray_controller_start_next();
+            }
             break;
         case COMPETITION_BLIND_MOVE:
             if (!stepper_chassis_enabled()) {
@@ -665,8 +711,103 @@ static void update_manipulator_state(bool source)
     }
 }
 
+static void start_tray_vision_pulse(int dir)
+{
+    /* 每次只用很短的小脉冲，速度角离停止点 20°，让 MG90S 慢速转 */
+    uint8_t speed = (dir > 0) ? 70 : 110;
+    esp_err_t err = lu9685_pulse_start(LU9685_CH_TRAY, speed,
+                                       s_config.tray_step_ms, -1);
+    if (err != ESP_OK) {
+        abort_locked(COMPETITION_ERROR_TRAY);
+        return;
+    }
+    s_tray_vision_steps++;
+    s_tray_vision_last_pulse_end_ms = now_ms() + s_config.tray_step_ms;
+    s_tray_vision_wait_until_ms = s_tray_vision_last_pulse_end_ms +
+                                  COMPETITION_TRAY_VISION_SETTLE_MS;
+}
+
+static void finish_tray_vision_index(void)
+{
+    tray_controller_complete_vision_index();
+    s_tray_vision_active = false;
+    k230_link_set_mode(VISION_MODE_IDLE);
+    if (s_debug_mode) {
+        s_paused_from = COMPETITION_SOURCE_TRAVEL;
+        s_pause_kind = DEBUG_STATION_SOURCE;
+        change_state(COMPETITION_DEBUG_PAUSE);
+    } else {
+        start_blind_move(s_config.source_step_mm, COMPETITION_SOURCE_IDENTIFY);
+    }
+}
+
+static void update_tray_vision_index(void)
+{
+    if (!s_tray_vision_active) {
+        return;
+    }
+    if (now_ms() - s_tray_vision_started_ms > COMPETITION_TRAY_VISION_TIMEOUT_MS ||
+        s_tray_vision_steps > s_config.tray_max_steps) {
+        abort_locked(COMPETITION_ERROR_TRAY);
+        return;
+    }
+    if (lu9685_pulse_active(LU9685_CH_TRAY)) {
+        return;
+    }
+    if (now_ms() < s_tray_vision_wait_until_ms) {
+        return;
+    }
+
+    if (!k230_link_result_fresh(VISION_MODE_TRAY)) {
+        /* 没有新鲜结果：向一个方向慢慢找胶带；步数/超时有上限 */
+        start_tray_vision_pulse(s_config.tray_dir_sign);
+        return;
+    }
+    vision_result_t result;
+    k230_link_get_result(&result);
+    if (result.received_ms < s_tray_vision_last_pulse_end_ms + 50) {
+        return;   /* 还是转动前的旧帧，等下一帧 */
+    }
+    if (!result.detected || !result.stable) {
+        start_tray_vision_pulse(s_config.tray_dir_sign);
+        return;
+    }
+
+    int error = (int)result.cx - (int)s_config.tray_target_cx;
+    int tol = s_config.tray_tolerance_px;
+    if (s_tray_vision_steps == 0 && abs(error) <= tol * 3) {
+        /* 一开始看到的就是刚用过的槽（或略偏）：先让它离开，避免原地“居中” */
+        s_tray_vision_need_leave = true;
+        start_tray_vision_pulse(s_config.tray_dir_sign);
+        return;
+    }
+    if (abs(error) > tol * 2) {
+        /* 已经离开一开始的胶带，之后看到居中的就是下一个槽 */
+        s_tray_vision_need_leave = false;
+    }
+    if (abs(error) <= tol) {
+        if (s_tray_vision_need_leave) {
+            /* 还停在刚才那个槽：继续往前找下一个 */
+            start_tray_vision_pulse(s_config.tray_dir_sign);
+            return;
+        }
+        finish_tray_vision_index();
+        return;
+    }
+
+    int dir = (error > 0) ? 1 : -1;
+    if (s_config.tray_dir_sign < 0) {
+        dir = -dir;
+    }
+    start_tray_vision_pulse(dir);
+}
+
 static void update_tray_state(bool source)
 {
+    if (source && s_tray_vision_active) {
+        update_tray_vision_index();
+        return;
+    }
     tray_status_t tray;
     tray_controller_get_status(&tray);
     if (tray.motion == TRAY_MOTION_ERROR) {
@@ -852,6 +993,8 @@ esp_err_t competition_start(void)
         s_resume_pending = false;
         s_resume_crossing = false;
         s_pause_started_ms = 0;
+        s_tray_vision_active = false;
+        s_tray_vision_steps = 0;
         s_run_started_ms = now_ms();
         s_running = true;
         change_state(COMPETITION_ARM_STOW);

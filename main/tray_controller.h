@@ -35,6 +35,11 @@ void tray_controller_invalidate(void);
 esp_err_t tray_controller_configure(uint8_t speed_angle, uint32_t index_duration_ms);
 esp_err_t tray_controller_start_next(void);
 esp_err_t tray_controller_start_to(uint8_t target_slot);
+
+/** 视觉分度：进入 RUNNING 状态但不发定时脉冲，由上层用小脉冲闭环居中。 */
+esp_err_t tray_controller_begin_vision_index(void);
+/** 视觉居中完成：槽位 +1 并置 DONE。 */
+esp_err_t tray_controller_complete_vision_index(void);
 void tray_controller_update(void);
 void tray_controller_abort(void);
 bool tray_controller_busy(void);

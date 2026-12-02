@@ -524,6 +524,7 @@ static esp_err_t competition_status_handler(httpd_req_t *req)
         "\"tspeed\":%d,\"tms\":%" PRIu32 ","
         "\"senter\":%" PRId32 ",\"sstep\":%" PRId32 ",\"sexit\":%" PRId32 ","
         "\"tenter\":%" PRId32 ",\"tstep\":%" PRId32 ","
+        "\"tvis\":%d,\"tcx\":%d,\"tcy\":%d,\"ttol\":%d,\"tstepms\":%d,\"tmax\":%d,\"tdir\":%d,"
         "\"sblack\":%d,\"sconfirm\":%d,\"sclear\":%d,\"srearm\":%d,\"sinterval\":%" PRIu32 "}}",
         competition_state_name(st.state), competition_error_name(st.error), st.running ? 1 : 0,
         st.debug_mode ? 1 : 0,
@@ -553,7 +554,10 @@ static esp_err_t competition_status_handler(httpd_req_t *req)
         cfg.vision_x_sign, cfg.vision_y_sign, cfg.align_nudge_mm, cfg.align_speed_sps,
         cfg.tray_speed_angle, cfg.tray_index_ms,
         cfg.source_enter_mm, cfg.source_step_mm, cfg.source_exit_mm,
-        cfg.target_enter_mm, cfg.target_step_mm, cfg.station.min_black,
+        cfg.target_enter_mm, cfg.target_step_mm,
+        cfg.tray_vision_enable ? 1 : 0, cfg.tray_target_cx, cfg.tray_target_cy,
+        cfg.tray_tolerance_px, cfg.tray_step_ms, cfg.tray_max_steps,
+        cfg.tray_dir_sign, cfg.station.min_black,
         cfg.station.confirm_frames, cfg.station.clear_max_black, cfg.station.rearm_frames,
         cfg.station.min_interval_ms);
     if (n < 0 || n >= (int)sizeof(buf)) {
@@ -673,6 +677,13 @@ static esp_err_t competition_config_handler(httpd_req_t *req)
     READ_CFG_INT("sexit", cfg.source_exit_mm);
     READ_CFG_INT("tenter", cfg.target_enter_mm);
     READ_CFG_INT("tstep", cfg.target_step_mm);
+    READ_CFG_INT("tvis", cfg.tray_vision_enable);
+    READ_CFG_INT("tcx", cfg.tray_target_cx);
+    READ_CFG_INT("tcy", cfg.tray_target_cy);
+    READ_CFG_INT("ttol", cfg.tray_tolerance_px);
+    READ_CFG_INT("tstepms", cfg.tray_step_ms);
+    READ_CFG_INT("tmax", cfg.tray_max_steps);
+    READ_CFG_INT("tdir", cfg.tray_dir_sign);
     READ_CFG_INT("sblack", cfg.station.min_black);
     READ_CFG_INT("sconfirm", cfg.station.confirm_frames);
     READ_CFG_INT("sclear", cfg.station.clear_max_black);

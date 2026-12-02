@@ -173,7 +173,9 @@ mode, color, flags, cx_lo, cx_hi, cy_lo, cy_hi, area_lo, area_hi, confidence, re
 
 1. 循迹检测到物料站横线 → 停车（BRAKE）→ 按 `source_enter_mm` **盲走**到第一个物料进入相机视野。
 2. K230 识别颜色 → 按 aim 比例平移对位 → 底座/升降/夹爪完成抓取并装盘。
-3. 物料盘转 120°（下一空槽）→ 按 `source_step_mm` 盲走到下一个物料 → 重复直到 3 个抓完。
+3. 物料盘分度：默认用 K230 检测槽中心 1cm 黑胶带，慢速小脉冲转动直到下一个槽居中
+   （`tvis=1`）；视觉不可用/关闭时退回定时 120° → 按 `source_step_mm` 盲走到下一个物料，
+   重复直到 3 个抓完。
 4. 抓完 3 个：按 `source_exit_mm`（通常为负）盲走回黑线 → 恢复循迹驶向靶环区。
 5. 靶环站横线 → 停车 → 按 `target_enter_mm` 盲走到第一个靶环 → 识别颜色 → 对位 →
    从对应盘位取料放置。
@@ -425,8 +427,9 @@ idf.py -p COM18 flash monitor
   `gopen/gclose` 就是张开/夹紧角度（建议 20~40° / 70~90°，按机械行程示教）。
 - **步进控制**：设步进角（默认 15°），用 `CH0 −步进/＋步进`、
   `CH8 −步进/＋步进` 一次走一个绝对角度。
-- **CH4 物料盘（MG90S 连续）**：3 槽，每格 **120°**；`tms` 填每格通电毫秒数，
-  不能直接写角度。
+- **CH4 物料盘（MG90S 连续）**：3 槽，每槽中心贴 1cm 黑胶带；默认
+  `tvis=1` 用 K230 视觉分度（慢转直到下一个胶带居中），`tms` 仅在
+  `tvis=0` 或视觉不可用时作为保底定时 120°。
 - **360° 点动**（仅 CH4）：设速度角（<90 正转，>90 反转）与持续时间，
   到点自动停止；CH4 停止中位可校准到 85~95。
 - **阈值 4.00~5.00V（步进 0.01V）/ 极性 / PID / 加速度**：实时生效。
@@ -448,7 +451,9 @@ idf.py -p COM18 flash monitor
    用网页滑块或示教保存；`bspeed/bsweep` 字段保留但不再生效。
    夹爪是 **MG996R 180° 位置舵机**：`gopen/gclose` 填张开/夹紧的**真实角度**
    （例如 30/80），用滑块或示教保存；旧的 `gopenms/gclosems` 字段已不生效。
-   物料盘 3 槽：`tms` 填 **每格 120°** 的脉宽时长，3 次分度应回到 slot0；
+   物料盘 3 槽：`tvis=1` 时用视觉分度，填 `tcx/tcy`（胶带目标像素，通常 320/240）、
+   `ttol`（居中容差，先 10~15px）、`tstepms`（单次慢转 80~150ms）、`tmax`（最大步数）；
+   若关闭视觉（`tvis=0`）才用 `tms` 每格 120° 的脉宽时长；
    停止中位若不在 90°，用 `/servo_center?ch=4&a=xx` 校准。
 3. **Z 零点**：把升降停在运输安全位，点 **“设当前 Z 为运输零点”**。
 4. **盘位零点**：把物料盘 slot0 对准装卸点并清空，点 **“设当前盘位为 slot0”**。
@@ -490,7 +495,7 @@ idf.py -p COM18 flash monitor
 | `/settings` | `save=1` | 立即把 PID/阈值/速度/舵机校准写入 NVS（平时约 2s 自动保存） |
 | `/api/competition` | — | 比赛状态 JSON（状态机、零点、K230、视觉、标定） |
 | `/api/competition/cmd` | `cmd=start\|abort\|resume\|skip\|execute\|z_zero\|confirm\|tray_zero\|tray_next\|tray_to`（也接受 `action=` 别名）；`tray_to` 另需 `slot=0..5` | `execute`/`resume` 仅在 `DEBUG_PAUSE` 有效 |
-| `/api/competition/config` | `zpick ztray zplace zmax bstow bpick btray bplace gopen gclose bms gms lsps mcx mcy rcx rcy tol minconf maxiter xsign ysign nudge asps tspeed tms sblack sconfirm sclear srearm sinterval`，可选 `confirm=1` | 保存标定并可选确认（自动写 Flash） |
+| `/api/competition/config` | `zpick ztray zplace zmax bstow bpick btray bplace gopen gclose bms gms lsps mcx mcy rcx rcy tol minconf maxiter xsign ysign nudge asps tspeed tms senter sstep sexit tenter tstep tvis tcx tcy ttol tstepms tmax tdir sblack sconfirm sclear srearm sinterval`，可选 `confirm=1` | 保存标定并可选确认（自动写 Flash） |
 | `/api/competition/teach` | `step=bstow\|bpick\|btray\|bplace\|gopen\|gclose\|zpick\|ztray\|zplace` | 把当前底座角度/夹爪角度/升降位置记录到该步骤并写 Flash |
 
 示例：

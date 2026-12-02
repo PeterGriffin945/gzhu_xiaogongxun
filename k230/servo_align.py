@@ -59,9 +59,14 @@ UART_RX_FUNC = FPIOA.UART1_RXD
 LINK_DEBUG = False       # True: 在 IDE 控制台打印收发统计（不写协议串口）
 
 # ROI 为 VGA(640x480) 坐标 (x, y, w, h)
+# TRAY：每个槽中心贴 1cm 黑胶带，用黑色阈值找离画面中心最近的胶带，
+#       ESP 据此小步转动 MG90S 直到胶带居中（托盘 ROI 按实车再调）。
+TRAY_THRESHOLDS = [(0, 30, -20, 20, -20, 20)]
 PROFILES = {
     MODE_MATERIAL: {"roi": (0, 70, 640, 340), "min_pixels": 400, "min_area": 400},
     MODE_RING:     {"roi": (40, 20, 560, 440), "min_pixels": 300, "min_area": 300},
+    MODE_TRAY:     {"roi": (160, 260, 320, 200), "min_pixels": 60, "min_area": 60,
+                    "thresholds": TRAY_THRESHOLDS},
 }
 
 # LAB 阈值，必须按现场光照重标
@@ -139,10 +144,11 @@ def code_to_color(code):
 
 
 def detect_blobs(img, profile, use_roi):
+    thresholds = profile.get("thresholds", THRESHOLDS)
     if use_roi:
         try:
             return img.find_blobs(
-                THRESHOLDS,
+                thresholds,
                 roi=profile["roi"],
                 pixels_threshold=profile["min_pixels"],
                 area_threshold=profile["min_area"],
@@ -151,7 +157,7 @@ def detect_blobs(img, profile, use_roi):
         except Exception:
             pass
     return img.find_blobs(
-        THRESHOLDS,
+        thresholds,
         pixels_threshold=profile["min_pixels"],
         area_threshold=profile["min_area"],
         merge=True,
@@ -269,9 +275,13 @@ try:
             if not blobs and not STRICT_ROI:
                 blobs = detect_blobs(img, profile, False)
 
-        blob = max(blobs, key=lambda b: b.pixels()) if blobs else None
+        if mode == MODE_TRAY and blobs:
+            # 托盘：按水平位置取离画面中心最近的黑胶带（只关心 cx）
+            blob = min(blobs, key=lambda b: abs(b.cx() - CENTER_X))
+        else:
+            blob = max(blobs, key=lambda b: b.pixels()) if blobs else None
         detected = blob is not None
-        color = code_to_color(blob.code()) if detected else COLOR_UNKNOWN
+        color = code_to_color(blob.code()) if (detected and mode != MODE_TRAY) else COLOR_UNKNOWN
         cx = blob.cx() if detected else 0
         cy = blob.cy() if detected else 0
         area = min(blob.area(), 65535) if detected else 0
@@ -312,7 +322,10 @@ try:
 
         # 5. 屏幕显示
         if detected:
-            name, ui_color = COLOR_STYLES.get(color, ("UNKNOWN", (255, 255, 255)))
+            if mode == MODE_TRAY:
+                name, ui_color = "TAPE", (210, 210, 210)
+            else:
+                name, ui_color = COLOR_STYLES.get(color, ("UNKNOWN", (255, 255, 255)))
             img.draw_rectangle(blob.rect(), color=ui_color, thickness=2)
             img.draw_cross(cx, cy, color=ui_color, size=8, thickness=2)
             img.draw_line(CENTER_X, CENTER_Y, cx, cy,
