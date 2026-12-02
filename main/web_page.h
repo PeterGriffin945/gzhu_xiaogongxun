@@ -242,6 +242,10 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
         <button id="gripTeachOpen" class="ghost">📌 记录为张开角度</button>
         <button id="gripTeachClose" class="ghost">📌 记录为夹紧角度</button>
       </div>
+      <div class="btnrow" style="margin-top:8px">
+        <button id="gripOpenRun" class="primary">◀ 张开（标定角）</button>
+        <button id="gripCloseRun" class="primary">▶ 夹紧（标定角）</button>
+      </div>
       <div class="statusline" id="gripDir" style="margin-top:6px;color:var(--dim)">
         闭合方向：-- · 零位下限 --°
       </div>
@@ -344,8 +348,9 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
         <label class="field">Y 修正方向 ±1<input type="number" data-cfg="ysign"></label>
         <label class="field">单次对位最大位移 mm<input type="number" step="0.5" data-cfg="nudge"></label>
         <label class="field">修正轮速步/秒<input type="number" data-cfg="asps"></label>
-        <label class="field">CH4 正转速度角<input type="number" data-cfg="tspeed"></label>
+        <label class="field">CH4 正转速度角（越近 90 越慢）<input type="number" data-cfg="tspeed"></label>
         <label class="field">CH4 每格 120° ms<input type="number" data-cfg="tms"></label>
+        <label class="field">CH4 柔启动/柔停 ms<input type="number" data-cfg="tsoft"></label>
         <label class="field">物料：横线→首料 mm<input type="number" data-cfg="senter"></label>
         <label class="field">物料间距 mm<input type="number" data-cfg="sstep"></label>
         <label class="field">抓完 3 个回线 mm<input type="number" data-cfg="sexit"></label>
@@ -549,7 +554,8 @@ document.querySelectorAll("[data-slot]").forEach(b => {
 });
 document.querySelectorAll("[data-jog]").forEach(b => {
   b.onclick = () => {
-    const speed = +b.dataset.dir < 0 ? 70 : 110;
+    const base = (S.comp && S.comp.cfg) ? +S.comp.cfg.tspeed : 75;
+    const speed = +b.dataset.dir < 0 ? base : 180 - base;
     const dur = Math.max(50, Math.min(3000, Math.round(+$("pD").value || 500)));
     api(`/servo_pulse?ch=4&speed_angle=${speed}&duration_ms=${dur}&stop=${CENTER[4]}`);
     $("pulseInfo").textContent = `CH4 ${speed}° × ${dur}ms`;
@@ -823,6 +829,21 @@ async function gripTeach(step, label) {
 }
 $("gripTeachOpen").onclick = () => gripTeach("gopen", "张开角度");
 $("gripTeachClose").onclick = () => gripTeach("gclose", "夹紧角度");
+async function gripRun(state) {
+  const j = await api(`/api/competition/cmd?cmd=gripper_${state}`);
+  const cfg = (S.comp && S.comp.cfg) || {};
+  const angle = state === "open" ? cfg.gopen : cfg.gclose;
+  $("compMsg").textContent = j.ok
+    ? `夹爪已转到${state === "open" ? "张开" : "夹紧"}角 ${angle}°`
+    : (j.msg || "夹爪动作失败");
+  if (j.ok) {
+    $("gripOpenRun").classList.toggle("active", state === "open");
+    $("gripCloseRun").classList.toggle("active", state === "close");
+    await poll();
+  }
+}
+$("gripOpenRun").onclick = () => gripRun("open");
+$("gripCloseRun").onclick = () => gripRun("close");
 
 const cfgElements = Array.from(document.querySelectorAll("[data-cfg]"));
 cfgElements.forEach(el => {

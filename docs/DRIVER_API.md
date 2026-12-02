@@ -297,6 +297,10 @@ uint8_t   lu9685_get_center(uint8_t channel);
 /* 仅连续舵机可用；位置通道会返回 ESP_ERR_INVALID_STATE */
 esp_err_t lu9685_pulse_start(uint8_t channel, uint8_t speed_angle,
                              uint32_t duration_ms, int stop_angle);
+/* 柔启动/柔停止版本：两端各 soft_ms 用 1/3 速角，中间全速；soft_ms=0 等价上行 */
+esp_err_t lu9685_pulse_start_ramped(uint8_t channel, uint8_t speed_angle,
+                                    uint32_t duration_ms, int stop_angle,
+                                    uint32_t soft_ms);
 esp_err_t lu9685_pulse_cancel(uint8_t channel);
 bool      lu9685_pulse_active(uint8_t channel);
 bool      lu9685_pulse_faulted(uint8_t channel);
@@ -323,8 +327,9 @@ esp_err_t lu9685_set_target_angle(uint8_t channel, uint16_t angle); // 声明姿
   `ESP_ERR_INVALID_STATE`，**不会更新缓存**。
 - **CH4 物料盘**：连续舵机，90° 附近停转，偏离越远越快。
   `pulse_start(CH4, speed_angle, duration_ms, -1)` 点动后自动回中位；
-  `duration_ms` 限幅 `SERVO_MAX_JOG_MS`（10000ms）。停止角可通过
-  `set_center(CH4, 85~95)` 校准。
+  盘位定时分度使用 `pulse_start_ramped(..., tsoft)`：起步/收尾各用 1/3 速角，
+  中间全速，降低起步和停止冲击。`duration_ms` 限幅 `SERVO_MAX_JOG_MS`
+  （10000ms）。停止角可通过 `set_center(CH4, 85~95)` 校准。
 - 停止角写入成功后后台任务再追加 3 次确认写入；若写失败会置
   `pulse_faulted` 并每 500ms 持续重试，**不会放弃等待**。
 - 底座姿态声明：开赛时 `competition_start()` 用
@@ -577,7 +582,8 @@ typedef struct {
 void      tray_controller_init(void);
 esp_err_t tray_controller_set_zero(void);
 void      tray_controller_invalidate(void);
-esp_err_t tray_controller_configure(uint8_t speed_angle, uint32_t index_duration_ms);
+esp_err_t tray_controller_configure(uint8_t speed_angle, uint32_t index_duration_ms,
+                                    uint32_t soft_ms);
 esp_err_t tray_controller_start_next(void);
 esp_err_t tray_controller_start_to(uint8_t target_slot);
 void      tray_controller_update(void);
@@ -592,14 +598,15 @@ uint8_t   tray_forward_steps(uint8_t current_slot, uint8_t target_slot);
 
 语义：
 
-- 物料盘由 CH4 连续舵机驱动，**每个工位固定为一次 `pulse_start(speed_angle, index_duration_ms)`**，
-  默认 60°、500ms；一次脉冲到一个工位，不是定位舵机。
+- 物料盘由 CH4 连续舵机驱动，**每个工位一次 `pulse_start_ramped(speed_angle,
+  index_duration_ms, -1, soft_ms)`**，默认 75°、2200ms、柔启动 300ms；
+  一次脉冲到一个工位，不是定位舵机。
 - `tray_controller_set_zero()`：要求当前不忙且 CH4 无活动点动；成功后
   `zero_valid=true`、`current_slot=target_slot=0`、清空颜色台账。
 - `tray_controller_invalidate()`：作废零点（不清除槽位颜色记录）。
 - `tray_controller_configure()`：`speed_angle` 必须在 1~89（0 和 ≥90 拒绝），
-  `index_duration_ms` 20~10000；忙时拒绝。
-- `start_next()`：`(current+1) % 6`；`start_to(slot)`：0~5，已在目标则立即 DONE。
+  `index_duration_ms` 20~10000，`soft_ms` 0~2000；忙时拒绝。
+- `start_next()`：`(current+1) % 3`；`start_to(slot)`：0~2，已在目标则立即 DONE。
 - `tray_controller_update()`：**必须周期调用**（比赛任务每 10ms）。它检测点动故障
   （置 ERROR 并作废零点）、等待 200ms 机械稳定、然后推进一个槽位；未到目标会自动
   再发一次脉冲。
@@ -723,6 +730,7 @@ typedef struct {
     float    align_speed_sps;
     uint8_t  tray_speed_angle;
     uint32_t tray_index_ms;
+    uint32_t tray_soft_ms;     // 柔启动/柔停止时间 0~2000ms
     station_detector_config_t station;
 } competition_config_t;
 
@@ -796,7 +804,8 @@ const char *competition_error_name(competition_error_t error);
 | `align_nudge_mm` | mm | 3.0 | 1.0 … 50.0（<1mm 会四舍五入成 0 步） |
 | `align_speed_sps` | 微步/秒 | 3200 | 800 … 16000 |
 | `tray_speed_angle` | ° | 60 | 1 … 89（必须 <90） |
-| `tray_index_ms` | ms | 500 | 20 … 10000 |
+| `tray_index_ms` | ms | 2200 | 20 … 10000 |
+| `tray_soft_ms` | ms | 300 | 0 … 2000，柔启动/柔停止时间 |
 | `station.min_black` | 路 | 6 | 2 … 8 |
 | `station.confirm_frames` | 帧 | 2 | 1 … 10 |
 | `station.clear_max_black` | 路 | 3 | 必须 < `min_black` |
@@ -934,7 +943,7 @@ LU9685 离线时 `/api/servo` 返回 400；自动比赛运行中，手动执行�
 | `/thresh` | `th`（或 `v`） | 阈值 0.0~5.0 V |
 | `/api/line` | `th` `inv` `rev` `kp` `ki` `kd` `om` `accel`（`base` 兼容） | 循迹参数 |
 | `/speed`（别名 `/api/speed`） | `chassis` `lift` | 底盘 800~4800、升降 1600~10000 微步/秒 |
-| `/servo_pulse` | `ch` `speed_angle` `duration_ms` `stop?` | 连续舵机定时点动，到点回中位 |
+| `/servo_pulse` | `ch` `speed_angle` `duration_ms` `stop?` | 连续舵机定时点动，到点回中位（不带柔启动） |
 | `/servo_center` | `ch` `a` | 连续通道停止中位；CH0 固定 90°，CH4/CH8 可调 85~95 |
 | `/servo_stop` | `ch` | 连续舵机取消点动并回中位 |
 | `/api/stop` | — | 平滑停车 + 取消舵机点动 + 中止自动比赛（不锁存） |
@@ -942,7 +951,7 @@ LU9685 离线时 `/api/servo` 返回 400；自动比赛运行中，手动执行�
 | `/api/estop/clear` | — | 解除急停锁存 |
 | `/settings` | `save=1` | 立即保存调参到 NVS（平时约 2s 自动保存） |
 | `/api/competition` | — | 比赛状态 JSON（见 4.14.2） |
-| `/api/competition/cmd` | `cmd=start\|abort\|resume\|skip\|execute\|z_zero\|confirm\|gripper_zero\|tray_zero\|tray_next\|tray_to\|debug\|vision\|odom_reset`（也接受 `action=` 别名）；`tray_to` 另需 `slot=0..2`；`debug` 需 `on=0\|1` | `execute`/`vision`/`resume` 仅在 `DEBUG_PAUSE` 有效；`debug` 运行中不可切换；`gripper_zero` 把夹爪当前角度记为下限 |
+| `/api/competition/cmd` | `cmd=start\|abort\|resume\|skip\|execute\|z_zero\|confirm\|gripper_open\|gripper_close\|gripper_zero\|tray_zero\|tray_next\|tray_to\|debug\|vision\|odom_reset`（也接受 `action=` 别名）；`tray_to` 另需 `slot=0..2`；`debug` 需 `on=0\|1` | `execute`/`vision`/`resume` 仅在 `DEBUG_PAUSE` 有效；`debug` 运行中不可切换；`gripper_open/close` 转到示教角，`gripper_zero` 记录下限 |
 | `/api/competition/config` | 见 4.12.1 的字段名；`confirm=1` 同时确认 | 保存/确认标定（自动写 Flash） |
 | `/api/competition/teach` | `step=bstow\|bpick\|btray\|bplace\|gopen\|gclose\|zpick\|ztray\|zplace` | 记录当前底座/夹爪角度或 Z 位置到该步骤并写 Flash；`gopen/gclose` 即张开/夹紧角度 |
 | `/favicon.ico` | — | 204 |
@@ -1013,7 +1022,7 @@ LU9685 离线时 `/api/servo` 返回 400；自动比赛运行中，手动执行�
          "bms":700,"gms":300,"lsps":6400.0,
          "mcx":320,"mcy":240,"rcx":320,"rcy":240,
          "tol":8,"minconf":10,"maxiter":5,"xsign":1,"ysign":1,"nudge":25.0,"asps":3200.0,
-         "tspeed":60,"tms":1000,
+         "tspeed":75,"tms":2200,"tsoft":300,
          "senter":150,"sstep":150,"sexit":-450,"tenter":150,"tstep":150,
          "tvis":1,"tcx":320,"tcy":240,"ttol":12,"tstepms":120,"tmax":40,"tdir":1,
          "sblack":6,"sconfirm":2,"sclear":3,"srearm":3,"sinterval":800}
@@ -1040,6 +1049,7 @@ LU9685 离线时 `/api/servo` 返回 400；自动比赛运行中，手动执行�
 | `tray.slot/target` | 当前槽位 / 目标槽位 |
 | `tray.motion` | 0 IDLE / 1 RUNNING / 2 DONE / 3 ERROR |
 | `tray.speed/ms` | CH4 速度角 / 每格（120°）脉冲时长 |
+| `cfg.tsoft` | CH4 柔启动/柔停止时间 ms |
 | `tray.colors[3]` | 3 个槽位颜色（0 空 / 1 红 / 2 绿 / 3 蓝） |
 | `link.online` | K230 是否在线 |
 | `link.mode/ack` | 请求模式 / 最后 ACK 模式 |

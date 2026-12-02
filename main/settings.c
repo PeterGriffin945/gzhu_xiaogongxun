@@ -26,8 +26,8 @@
 #define SETTINGS_COMP_KEY  "comp"
 #define SETTINGS_MAGIC     0x54554E45U   /* 'TUNE' */
 #define COMP_SETTINGS_MAGIC 0x434F4D50U  /* 'COMP' */
-/* v10：新增夹爪闭爪零位（角度下限），旧标定作废。 */
-#define COMP_SETTINGS_VERSION 10
+/* v11：物料盘新增柔启动/柔停止时间，旧标定作废。 */
+#define COMP_SETTINGS_VERSION 11
 /* v2：速度/加速度单位从整步改为 1/16 微步，旧值必须丢弃后按新默认重来 */
 #define SETTINGS_VERSION   2
 #define SETTINGS_DEBOUNCE_US (2 * 1000 * 1000)

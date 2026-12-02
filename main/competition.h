@@ -63,6 +63,7 @@ typedef struct {
     float align_speed_sps;
     uint8_t tray_speed_angle;
     uint32_t tray_index_ms;
+    uint32_t tray_soft_ms;     /* 物料盘柔启动/柔停止时间 */
     /* 盲走距离 mm（正=前进，负=后退）：横线 → 第一个物料/靶环、物料之间的间距、
        抓完 3 个后回到黑线的距离。必须按实车标定。 */
     int32_t source_enter_mm;

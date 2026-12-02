@@ -2,6 +2,8 @@
 
 基于 **ESP-IDF v5.2+ / v6.x** 与 FreeRTOS 的高实时性底盘、机械臂与自动比赛控制系统。
 
+> **当前实车状态：底盘和夹爪舵机已经调好。**
+>
 > 本工程已在本机 **ESP-IDF v6.1.0** 上完成编译验证：**0 warning / 0 error**，
 > 固件 0xEC150（966992 字节，约 944 KiB），2MB Flash 的 1500K app 分区剩余 38%。
 
@@ -432,12 +434,15 @@ idf.py -p COM18 flash monitor
   按提示把 gclose 调到零位附近。零位写入 NVS，掉电保留。
 - **夹爪开合角度示教**：把夹爪拖到实际张开位置，点“记录为张开角度”；
   拖到实际夹紧物料的位置，点“记录为夹紧角度”。两个角度立即写入 Flash，
-  自动抓取/放置流程直接使用，无需再手动填表。
+  自动抓取/放置流程直接使用。卡片上的“张开（标定角）/夹紧（标定角）”
+  按钮可一键让夹爪转到这两个角度。
 - **CH4 物料盘（MG90S 连续）**：3 槽，每槽中心贴 1cm 黑胶带；默认
   `tvis=1` 用 K230 视觉分度（慢转直到下一个胶带居中），`tms` 仅在
-  `tvis=0` 或视觉不可用时作为保底定时 120°。
+  `tvis=0` 或视觉不可用时作为保底定时 120°。`tspeed` 越接近 90 越慢；
+  `tsoft` 是柔启动/柔停止时间，越大起步和停止越平缓（默认 300ms）。
 - **CH4 定时点动**：设速度角（<90 正转，>90 反转）与持续时间，到点自动停止；
-  CH4 的停止中位可校准到 85~95，CH0 固定 90°。
+  盘位分度使用 `tspeed/tms/tsoft`，其中速度角越接近 90 越慢，`tsoft` 控制
+  起步/停止的柔和程度。CH4 的停止中位可校准到 85~95。
 - **阈值 4.00~5.00V（步进 0.01V）/ 极性 / PID / 加速度**：实时生效。
 - **参数保存**：PID、阈值、极性、探头顺序、加速度、底盘/升降速度与
   中位校准修改后约 **2 秒自动写入 NVS**；也可点 PID 卡片里的“立即保存到 Flash”。
@@ -500,8 +505,8 @@ idf.py -p COM18 flash monitor
 | `/api/estop/clear` | — | 解除急停锁存，恢复手动控制 |
 | `/settings` | `save=1` | 立即把 PID/阈值/速度/舵机校准写入 NVS（平时约 2s 自动保存） |
 | `/api/competition` | — | 比赛状态 JSON（状态机、零点、K230、视觉、标定） |
-| `/api/competition/cmd` | `cmd=start\|abort\|resume\|skip\|execute\|z_zero\|confirm\|gripper_zero\|tray_zero\|tray_next\|tray_to`（也接受 `action=` 别名）；`tray_to` 另需 `slot=0..2` | `execute`/`resume` 仅在 `DEBUG_PAUSE` 有效；`gripper_zero` 把夹爪当前角度记为下限 |
-| `/api/competition/config` | `zpick ztray zplace zmax bstow bpick btray bplace gopen gclose gzmin bms gms lsps mcx mcy rcx rcy tol minconf maxiter xsign ysign nudge asps tspeed tms senter sstep sexit tenter tstep tvis tcx tcy ttol tstepms tmax tdir sblack sconfirm sclear srearm sinterval`，可选 `confirm=1` | 保存标定并可选确认（自动写 Flash） |
+| `/api/competition/cmd` | `cmd=start\|abort\|resume\|skip\|execute\|z_zero\|confirm\|gripper_open\|gripper_close\|gripper_zero\|tray_zero\|tray_next\|tray_to`（也接受 `action=` 别名）；`tray_to` 另需 `slot=0..2` | `execute`/`resume` 仅在 `DEBUG_PAUSE` 有效；`gripper_open/close` 转到示教角度；`gripper_zero` 把当前角度记为下限 |
+| `/api/competition/config` | `zpick ztray zplace zmax bstow bpick btray bplace gopen gclose gzmin bms gms lsps mcx mcy rcx rcy tol minconf maxiter xsign ysign nudge asps tspeed tms tsoft senter sstep sexit tenter tstep tvis tcx tcy ttol tstepms tmax tdir sblack sconfirm sclear srearm sinterval`，可选 `confirm=1` | 保存标定并可选确认（自动写 Flash） |
 | `/api/competition/teach` | `step=bstow\|bpick\|btray\|bplace\|gopen\|gclose\|zpick\|ztray\|zplace` | 把当前底座/夹爪角度或升降位置记录到该步骤并写 Flash |
 
 示例：

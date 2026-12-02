@@ -128,8 +128,9 @@ static void default_config(competition_config_t *config)
         .vision_y_sign = 1,
         .align_nudge_mm = 25.0f,   /* 单次对位最大位移 mm */
         .align_speed_sps = 200.0f * WHEEL_MICROSTEP,
-        .tray_speed_angle = 60,
-        .tray_index_ms = 1000,       /* 3 槽，每格 120°；按实车再标定 */
+        .tray_speed_angle = 75,      /* 越接近 90 越慢 */
+        .tray_index_ms = 2200,       /* 3 槽，每格 120°；按实车再标定 */
+        .tray_soft_ms = 300,         /* 柔启动/柔停止，降低起步/停止冲击 */
         .source_enter_mm = 150,      /* 横线 → 第一个物料 */
         .source_step_mm = 150,       /* 物料间距 */
         .source_exit_mm = -450,      /* 抓完 3 个回黑线（通常 ≈ -(enter+2*step)） */
@@ -178,7 +179,8 @@ static bool valid_config(const competition_config_t *config)
         config->align_speed_sps < 50.0f * WHEEL_MICROSTEP ||
         config->align_speed_sps > STEPPER_MAX_SPEED ||
         config->tray_speed_angle == 0 || config->tray_speed_angle >= 90 ||
-        config->tray_index_ms < 20 || config->tray_index_ms > 10000) {
+        config->tray_index_ms < 20 || config->tray_index_ms > 10000 ||
+        config->tray_soft_ms > 2000) {
         return false;
     }
     /* 盲走距离：±5m 内；物料/靶环间距必须非零，否则会在原地重复抓取 */
@@ -211,7 +213,8 @@ static bool valid_config(const competition_config_t *config)
 static void apply_config(void)
 {
     manipulator_configure(&s_config.manipulator);
-    tray_controller_configure(s_config.tray_speed_angle, s_config.tray_index_ms);
+    tray_controller_configure(s_config.tray_speed_angle, s_config.tray_index_ms,
+                              s_config.tray_soft_ms);
     s_station.config = s_config.station;
     /* 标定值直接变成升降软限位：开环升降没有反馈，越界只能靠这里挡住。 */
     chassis_set_lift_limits(0, s_config.manipulator.z_max);
@@ -710,8 +713,9 @@ static void update_manipulator_state(bool source)
 
 static void start_tray_vision_pulse(int dir)
 {
-    /* 每次只用很短的小脉冲，速度角离停止点 20°，让 MG90S 慢速转 */
-    uint8_t speed = (dir > 0) ? 70 : 110;
+    /* 每次只用很短的小脉冲；速度沿用标定的 tspeed（越接近 90 越慢） */
+    uint8_t speed = (dir > 0) ? s_config.tray_speed_angle
+                              : (uint8_t)(180 - s_config.tray_speed_angle);
     esp_err_t err = lu9685_pulse_start(LU9685_CH_TRAY, speed,
                                        s_config.tray_step_ms, -1);
     if (err != ESP_OK) {

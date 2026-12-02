@@ -32,6 +32,13 @@ typedef struct {
     uint8_t confirm_left;    /* 停止角成功后再补写的次数 */
     int64_t confirm_us;
     uint32_t gen;            /* 代次：新命令/取消后丢弃旧的停止写入 */
+    /* 柔启动/柔停止：开始与结束各 soft_ms 用 1/3 速角，中间全速 */
+    bool ramped;
+    int64_t start_us;
+    uint32_t ramp_us;
+    uint8_t run_angle;
+    uint8_t soft_angle;
+    uint8_t written_angle;   /* 最近一次实际写入的速度角 */
 } lu9685_pulse_t;
 
 static i2c_master_dev_handle_t s_dev;
@@ -74,6 +81,7 @@ static void clear_pulse(uint8_t channel)
     taskENTER_CRITICAL(&s_pulse_mux);
     s_pulse[channel].active = false;
     s_pulse[channel].confirm_left = 0;
+    s_pulse[channel].ramped = false;
     s_pulse[channel].gen++;
     taskEXIT_CRITICAL(&s_pulse_mux);
 }
@@ -125,13 +133,32 @@ static void lu9685_pulse_task(void *arg)
             bool fire = false;
             uint8_t confirm = 0;
             uint32_t gen = 0;
+            uint8_t ramp_angle = 0;
+            bool ramp_fire = false;
+            uint32_t ramp_gen = 0;
 
             taskENTER_CRITICAL(&s_pulse_mux);
+            if (s_pulse[i].active && s_pulse[i].ramped &&
+                now < s_pulse[i].deadline_us) {
+                int64_t elapsed = now - s_pulse[i].start_us;
+                int64_t remaining = s_pulse[i].deadline_us - now;
+                uint8_t desired =
+                    (elapsed < (int64_t)s_pulse[i].ramp_us ||
+                     remaining < (int64_t)s_pulse[i].ramp_us)
+                        ? s_pulse[i].soft_angle
+                        : s_pulse[i].run_angle;
+                if (desired != s_pulse[i].written_angle) {
+                    ramp_angle = desired;
+                    ramp_fire = true;
+                    ramp_gen = s_pulse[i].gen;
+                }
+            }
             if (s_pulse[i].active && now >= s_pulse[i].deadline_us) {
                 stop = s_pulse[i].stop_angle;
                 fire = true;
                 gen = s_pulse[i].gen;
                 s_pulse[i].active = false;
+                s_pulse[i].ramped = false;
             } else if (s_pulse[i].confirm_left > 0 && now >= s_pulse[i].confirm_us) {
                 stop = s_pulse[i].stop_angle;
                 confirm = s_pulse[i].confirm_left;
@@ -139,6 +166,25 @@ static void lu9685_pulse_task(void *arg)
                 s_pulse[i].confirm_left = 0;
             }
             taskEXIT_CRITICAL(&s_pulse_mux);
+
+            if (ramp_fire) {
+                taskENTER_CRITICAL(&s_pulse_mux);
+                bool ramp_valid = (s_pulse[i].gen == ramp_gen) &&
+                                  s_pulse[i].active && s_pulse[i].ramped;
+                taskEXIT_CRITICAL(&s_pulse_mux);
+                if (ramp_valid) {
+                    esp_err_t rerr = lu9685_write((uint8_t)i, ramp_angle);
+                    taskENTER_CRITICAL(&s_pulse_mux);
+                    if (s_pulse[i].gen == ramp_gen) {
+                        if (rerr == ESP_OK) {
+                            s_pulse[i].written_angle = ramp_angle;
+                            s_angles[i] = ramp_angle;
+                        }
+                        /* 写失败不更新 written_angle，下个 tick 自动重试 */
+                    }
+                    taskEXIT_CRITICAL(&s_pulse_mux);
+                }
+            }
 
             if (!fire && confirm == 0) {
                 continue;
@@ -453,8 +499,9 @@ uint8_t lu9685_get_center(uint8_t channel)
     return s_center[channel];
 }
 
-esp_err_t lu9685_pulse_start(uint8_t channel, uint8_t speed_angle,
-                             uint32_t duration_ms, int stop_angle)
+static esp_err_t pulse_start_internal(uint8_t channel, uint8_t speed_angle,
+                                      uint32_t duration_ms, int stop_angle,
+                                      uint32_t soft_ms)
 {
     if (channel >= LU9685_MAX_CH) {
         return ESP_ERR_INVALID_ARG;
@@ -472,6 +519,23 @@ esp_err_t lu9685_pulse_start(uint8_t channel, uint8_t speed_angle,
     if (duration_ms > SERVO_MAX_JOG_MS) {
         duration_ms = SERVO_MAX_JOG_MS;   /* 单次点动硬上限，必须自动停止 */
     }
+    if (soft_ms > SERVO_MAX_JOG_MS) {
+        soft_ms = SERVO_MAX_JOG_MS;
+    }
+    /* 两端各留 soft_ms，中间至少保留 1/3 时间全速 */
+    if (soft_ms > duration_ms / 3U) {
+        soft_ms = duration_ms / 3U;
+    }
+
+    /* 柔启动：先写 1/3 速角，soft_ms 后再切全速；收尾同理 */
+    uint8_t start_angle = speed_angle;
+    bool ramped = false;
+    if (soft_ms >= 20U) {
+        int delta = (int)speed_angle - 90;
+        start_angle = (uint8_t)(90 + delta / 3);
+        ramped = (start_angle != speed_angle);
+    }
+
     /* 底座无论调用方传什么，停止角一律 90°；其他连续通道用校准中位 */
     uint8_t stop;
     if (channel == LU9685_CH_BASE) {
@@ -481,18 +545,38 @@ esp_err_t lu9685_pulse_start(uint8_t channel, uint8_t speed_angle,
                                 : (uint8_t)((stop_angle > 180) ? 180 : stop_angle);
     }
 
-    esp_err_t err = lu9685_set_angle(channel, speed_angle);
+    esp_err_t err = lu9685_set_angle(channel, start_angle);
     if (err != ESP_OK) {
         return err;
     }
+    int64_t now = esp_timer_get_time();
     taskENTER_CRITICAL(&s_pulse_mux);
-    s_pulse[channel].deadline_us = esp_timer_get_time() + (int64_t)duration_ms * 1000;
+    s_pulse[channel].deadline_us = now + (int64_t)duration_ms * 1000;
     s_pulse[channel].stop_angle = stop;
     s_pulse[channel].retries = 0;
     s_pulse[channel].faulted = false;
     s_pulse[channel].active = true;
+    s_pulse[channel].ramped = ramped;
+    s_pulse[channel].start_us = now;
+    s_pulse[channel].ramp_us = ramped ? (uint32_t)soft_ms * 1000U : 0U;
+    s_pulse[channel].run_angle = speed_angle;
+    s_pulse[channel].soft_angle = start_angle;
+    s_pulse[channel].written_angle = start_angle;
     taskEXIT_CRITICAL(&s_pulse_mux);
     return ESP_OK;
+}
+
+esp_err_t lu9685_pulse_start(uint8_t channel, uint8_t speed_angle,
+                             uint32_t duration_ms, int stop_angle)
+{
+    return pulse_start_internal(channel, speed_angle, duration_ms, stop_angle, 0);
+}
+
+esp_err_t lu9685_pulse_start_ramped(uint8_t channel, uint8_t speed_angle,
+                                    uint32_t duration_ms, int stop_angle,
+                                    uint32_t soft_ms)
+{
+    return pulse_start_internal(channel, speed_angle, duration_ms, stop_angle, soft_ms);
 }
 
 esp_err_t lu9685_move_timed(uint8_t channel, uint16_t target_angle,

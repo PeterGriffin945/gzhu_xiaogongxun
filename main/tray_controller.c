@@ -10,8 +10,9 @@
 #include "lu9685.h"
 
 #define TRAY_SETTLE_MS 200
-#define TRAY_DEFAULT_SPEED_ANGLE 60
-#define TRAY_DEFAULT_INDEX_MS 500
+#define TRAY_DEFAULT_SPEED_ANGLE 75
+#define TRAY_DEFAULT_INDEX_MS 2200
+#define TRAY_DEFAULT_SOFT_MS 300
 #define TRAY_LOCK_TIMEOUT_MS 200
 
 /* 比赛任务（Core1）与 HTTP 手动命令（Core0）都会改状态，必须串行化。 */
@@ -49,8 +50,9 @@ static bool busy_locked(void)
 static esp_err_t start_pulse_locked(void)
 {
     s_settling = false;
-    esp_err_t err = lu9685_pulse_start(LU9685_CH_TRAY, s_tray.speed_angle,
-                                       s_tray.index_duration_ms, -1);
+    esp_err_t err = lu9685_pulse_start_ramped(LU9685_CH_TRAY, s_tray.speed_angle,
+                                              s_tray.index_duration_ms, -1,
+                                              s_tray.soft_ms);
     if (err != ESP_OK) {
         s_tray.motion = TRAY_MOTION_ERROR;
         s_tray.last_error = err;
@@ -85,6 +87,7 @@ void tray_controller_init(void)
         .target_slot = 0,
         .speed_angle = TRAY_DEFAULT_SPEED_ANGLE,
         .index_duration_ms = TRAY_DEFAULT_INDEX_MS,
+        .soft_ms = TRAY_DEFAULT_SOFT_MS,
         .motion = TRAY_MOTION_IDLE,
         .last_error = ESP_OK,
     };
@@ -124,18 +127,20 @@ void tray_controller_invalidate(void)
     }
 }
 
-esp_err_t tray_controller_configure(uint8_t speed_angle, uint32_t index_duration_ms)
+esp_err_t tray_controller_configure(uint8_t speed_angle, uint32_t index_duration_ms,
+                                    uint32_t soft_ms)
 {
     if (!tray_lock()) {
         return ESP_ERR_TIMEOUT;
     }
     esp_err_t result = ESP_OK;
     if (busy_locked() || speed_angle == 0 || speed_angle >= 90 ||
-        index_duration_ms < 20 || index_duration_ms > 10000) {
+        index_duration_ms < 20 || index_duration_ms > 10000 || soft_ms > 2000) {
         result = ESP_ERR_INVALID_ARG;
     } else {
         s_tray.speed_angle = speed_angle;
         s_tray.index_duration_ms = index_duration_ms;
+        s_tray.soft_ms = soft_ms;
     }
     tray_unlock();
     return result;

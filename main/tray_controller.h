@@ -24,6 +24,7 @@ typedef struct {
     uint8_t target_slot;
     uint8_t speed_angle;
     uint32_t index_duration_ms;
+    uint32_t soft_ms;          /* 柔启动/柔停止时间 */
     tray_motion_status_t motion;
     vision_color_t colors[TRAY_SLOT_COUNT];
     esp_err_t last_error;
@@ -32,7 +33,8 @@ typedef struct {
 void tray_controller_init(void);
 esp_err_t tray_controller_set_zero(void);
 void tray_controller_invalidate(void);
-esp_err_t tray_controller_configure(uint8_t speed_angle, uint32_t index_duration_ms);
+esp_err_t tray_controller_configure(uint8_t speed_angle, uint32_t index_duration_ms,
+                                    uint32_t soft_ms);
 esp_err_t tray_controller_start_next(void);
 esp_err_t tray_controller_start_to(uint8_t target_slot);
 

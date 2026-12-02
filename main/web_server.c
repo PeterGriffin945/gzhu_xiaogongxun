@@ -490,7 +490,7 @@ static esp_err_t competition_status_handler(httpd_req_t *req)
         "\"bstow\":%d,\"bpick\":%d,\"btray\":%d,\"bplace\":%d,\"gopen\":%d,\"gclose\":%d,\"gzmin\":%d,"
         "\"bms\":%d,\"gms\":%d,\"lsps\":%.1f,\"mcx\":%d,\"mcy\":%d,\"rcx\":%d,\"rcy\":%d,"
         "\"tol\":%d,\"minconf\":%d,\"maxiter\":%d,\"xsign\":%d,\"ysign\":%d,\"nudge\":%.2f,\"asps\":%.1f,"
-        "\"tspeed\":%d,\"tms\":%" PRIu32 ","
+        "\"tspeed\":%d,\"tms\":%" PRIu32 ",\"tsoft\":%" PRIu32 ","
         "\"senter\":%" PRId32 ",\"sstep\":%" PRId32 ",\"sexit\":%" PRId32 ","
         "\"tenter\":%" PRId32 ",\"tstep\":%" PRId32 ","
         "\"tvis\":%d,\"tcx\":%d,\"tcy\":%d,\"ttol\":%d,\"tstepms\":%d,\"tmax\":%d,\"tdir\":%d,"
@@ -520,7 +520,7 @@ static esp_err_t competition_status_handler(httpd_req_t *req)
         cfg.material_target_cx, cfg.material_target_cy, cfg.ring_target_cx, cfg.ring_target_cy,
         cfg.vision_tolerance_px, cfg.vision_min_confidence, cfg.max_align_iterations,
         cfg.vision_x_sign, cfg.vision_y_sign, cfg.align_nudge_mm, cfg.align_speed_sps,
-        cfg.tray_speed_angle, cfg.tray_index_ms,
+        cfg.tray_speed_angle, cfg.tray_index_ms, cfg.tray_soft_ms,
         cfg.source_enter_mm, cfg.source_step_mm, cfg.source_exit_mm,
         cfg.target_enter_mm, cfg.target_step_mm,
         cfg.tray_vision_enable ? 1 : 0, cfg.tray_target_cx, cfg.tray_target_cy,
@@ -579,7 +579,14 @@ static esp_err_t competition_command_handler(httpd_req_t *req)
         if (!manual_allowed_or_debug(req)) {
             return ESP_OK;
         }
-        if (strcmp(command, "gripper_zero") == 0) {
+        if (strcmp(command, "gripper_open") == 0 || strcmp(command, "gripper_close") == 0) {
+            /* 直接使用示教保存的张开/夹紧角度 */
+            competition_config_t cfg = { 0 };
+            competition_get_config(&cfg);
+            uint16_t target = (command[8] == 'o') ? cfg.manipulator.gripper_open
+                                                  : cfg.manipulator.gripper_closed;
+            err = lu9685_move_deg(LU9685_CH_GRIPPER, (float)target);
+        } else if (strcmp(command, "gripper_zero") == 0) {
             /* 把夹爪当前角度记为闭爪零位（角度下限），之后所有命令不得低于它 */
             competition_config_t cfg = { 0 };
             competition_get_config(&cfg);
@@ -654,6 +661,7 @@ static esp_err_t competition_config_handler(httpd_req_t *req)
     READ_CFG_FLOAT("asps", cfg.align_speed_sps);
     READ_CFG_INT("tspeed", cfg.tray_speed_angle);
     READ_CFG_INT("tms", cfg.tray_index_ms);
+    READ_CFG_INT("tsoft", cfg.tray_soft_ms);
     READ_CFG_INT("senter", cfg.source_enter_mm);
     READ_CFG_INT("sstep", cfg.source_step_mm);
     READ_CFG_INT("sexit", cfg.source_exit_mm);

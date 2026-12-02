@@ -47,6 +47,16 @@ esp_err_t lu9685_pulse_start(uint8_t channel, uint8_t speed_angle,
                              uint32_t duration_ms, int stop_angle);
 
 /**
+ * @brief 带柔启动/柔停止的连续舵机点动
+ *
+ * 开始时先写 1/3 速角，soft_ms 后切到全速；结束前 soft_ms 再回落到 1/3 速角，
+ * 最后写停止角。soft_ms=0 等价于 lu9685_pulse_start()。
+ */
+esp_err_t lu9685_pulse_start_ramped(uint8_t channel, uint8_t speed_angle,
+                                    uint32_t duration_ms, int stop_angle,
+                                    uint32_t soft_ms);
+
+/**
  * @brief 连续旋转舵机的“定时定位”：按目标角度差换算转动时间
  *
  * 内部维护每个通道的逻辑角度（默认中位 90），只转动 |target-current|
