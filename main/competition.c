@@ -641,13 +641,13 @@ static void update_manipulator_state(bool source)
             /* 还有下一个物料：先转盘分度 */
             change_state(COMPETITION_SOURCE_INDEX);
         } else if (s_debug_mode) {
-            /* 调试模式：抓完 3 个后停车，人工把车开回黑线再恢复循迹 */
-            s_paused_from = COMPETITION_SOURCE_TRAVEL;
+            /* 调试模式：抓完 3 个后停车，人工把车开回黑线再恢复循迹（之后进入靶环区） */
+            s_paused_from = COMPETITION_TARGET_TRAVEL;
             s_pause_kind = DEBUG_STATION_SOURCE;
             change_state(COMPETITION_DEBUG_PAUSE);
         } else {
             /* 比赛模式：盲走回黑线，恢复循迹去靶环区 */
-            start_blind_move(s_config.source_exit_mm, COMPETITION_SOURCE_TRAVEL);
+            start_blind_move(s_config.source_exit_mm, COMPETITION_TARGET_TRAVEL);
         }
     } else {
         tray_controller_mark_empty(tray.current_slot);
