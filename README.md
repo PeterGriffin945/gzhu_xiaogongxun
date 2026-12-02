@@ -32,7 +32,7 @@ helloworld/
     ├── mecanum.h / .c          # O 型麦轮逆运动学
     ├── i2c_bus.h / .c          # I2C 主总线 + TCA9548A 复位/选通道/互斥锁
     ├── ads1115.h / .c          # 双 ADS1115 乒乓流水采样（Core 1）
-    ├── lu9685.h / .c           # LU9685：位置舵机角度/软限位/步进 + 连续舵机点动
+    ├── lu9685.h / .c           # LU9685：单字节角度 + 连续舵机安全点动
     ├── line_follow.h / .c      # 8 路模拟量加权 PID
     ├── chassis.h / .c          # 手动 / 循迹 / 定步平移 / 升降统一控制
     ├── vision_protocol.h / .c  # 视觉帧常量、CRC8、解析与编码
@@ -88,15 +88,16 @@ helloworld/
 | CH1 | ADS1115 @0x49，A0~A3 → 探头 **1/2/3/4** |
 | CH2 | LU9685 @0x40 或 0x00（自动探测） |
 
-| 舵机 | LU9685 通道 | 类型 |
+| 舵机 | LU9685 通道 | 控制方式 |
 |---|---|---|
-| 底座旋转（MG996R 180°） | CH0 | **位置舵机**，绝对角度 0~180 |
-| 物料盘（MG90S） | CH4 | 连续旋转，定时分度（3 槽，每格 120°） |
-| 夹爪（MG996R 180°） | CH8 | **位置舵机**，绝对角度 0~180 |
+| 底座旋转（MG996R 180°） | CH0 | **位置舵机**，绝对角度 0~180° |
+| 物料盘（MG90S） | CH4 | 连续旋转，定时/视觉分度（3 槽，每格 120°） |
+| 夹爪（MG996R 180°） | CH8 | **位置舵机**，绝对角度 0~180° |
 
-**LU9685 协议**：默认单字节角度 `[ch, 0~180]`。若你的模块固件使用脉宽寄存器，
-可运行时切到双字节 `[ch, pulse_lo, pulse_hi]`（500~2500us）或大端版本，
-在网页"协议模式"下拉框或 `/servo_proto?mode=0|1|2` 切换。
+**LU9685 协议**：固定为单字节角度 `[ch, 0~180]`。芯片内部按 50Hz（20ms 帧）
+输出高电平 0.5~2.5ms 的 PWM：0°=0.5ms、45°=1.0ms、90°=1.5ms、
+135°=2.0ms、180°=2.5ms。位置舵机写角度即到位并保持；连续舵机（CH4）
+写 90° 停转，偏离越远转速越快，驱动会在设定时间后写回中位。
 
 ### 2.3 K230 视觉串口
 
@@ -323,8 +324,9 @@ MANUAL → ARM_STOW → SOURCE_TRAVEL → SOURCE_BRAKE
 - 升降软限位 `[0, z_max]`：点动与定步移动都会检查，防止开环越界。
 - 手动循迹丢线：**不停车**，保持上次转向继续走；全自动比赛时丢线超过 **3s** 会安全中止。
 - 自动比赛：传感器帧停滞 500ms、K230 离线、舵机故障、丢线 3s、动作超时都会中止。
-- 连续舵机点动由后台任务计时，到点写停止角：CH8 夹爪/CH4 盘固定写 **90°** 停止，
-  成功后追加 3 次确认写入；写失败会标记故障并持续重试，直到停止成功。
+- 连续舵机（CH4 物料盘）点动由后台任务计时，到点写停止角（默认 90°）；
+  成功后追加 3 次确认写入，写失败会标记故障并持续重试，直到停止成功。
+  CH0/CH8 是位置舵机，写角度后保持，不需要停止定时。
 - 停车为梯形减速，急停可调用 `stepper_abort_all()`。
 
 ---
@@ -418,28 +420,32 @@ idf.py -p COM18 flash monitor
 - **手动 / PID 循迹**：一键切换模式。
 - **底盘 EN / 升降 EN**：独立开关，关闭即释放力矩；自动比赛要求两路都打开。
 - **升降点动**：按住上升/下降，松开停止；只取符号，幅值由升降速度决定。
-- **舵机**：拖动滑块时按 30ms 节流实时下发；电脑端鼠标滚轮可按 1° 微调；
-  两侧 `−1° / +1°` 微调，右侧"中位"一键回中。
-- **CH0 底座（MG996R 180° 位置舵机）**：直接写绝对角度 **0~180°** 并保持；
-  `bstow/bpick/btray/bplace` 就是真实角度，`bspeed/bsweep` 已不再生效。
-  `bms` 是到位后的额外稳定等待（建议 300~800ms）。
-- **CH8 夹爪（MG996R 180° 位置舵机）**：直接写绝对角度 **0~180°** 并保持；
-  `gopen/gclose` 就是张开/夹紧角度（建议 20~40° / 70~90°，按机械行程示教）。
-- **步进控制**：设步进角（默认 15°），用 `CH0 −步进/＋步进`、
-  `CH8 −步进/＋步进` 一次走一个绝对角度。
+- **舵机**：CH0 与 CH8 是 180° 位置舵机，用滑块/±1/滚轮给出**绝对角度 0~180°**，
+  到位后保持；CH4 是连续舵机，用盘位按钮或慢转按钮。
+- **CH0 底座**：`bstow/bpick/btray/bplace` 是**真实角度 0~180°**；
+  `bms` 是到位后的额外稳定等待。
+- **CH8 夹爪**：`gopen/gclose` 是**张开/夹紧的真实角度 0~180°**；
+  张/合方向反了就对调 gopen 与 gclose。`gzmin` 是**闭爪零位下限**，
+  所有命令（含自动流程）都不会低于它，防止夹爪顶死/堵转。
+- **夹爪零位标定**：上电/重新装配后，先用 CH8 滑块把夹爪带到机械闭爪位置，
+  点“把当前角度设为闭爪零位（下限）”；网页会显示“闭合方向：角度减小/增大”，
+  按提示把 gclose 调到零位附近。零位写入 NVS，掉电保留。
+- **夹爪开合角度示教**：把夹爪拖到实际张开位置，点“记录为张开角度”；
+  拖到实际夹紧物料的位置，点“记录为夹紧角度”。两个角度立即写入 Flash，
+  自动抓取/放置流程直接使用，无需再手动填表。
 - **CH4 物料盘（MG90S 连续）**：3 槽，每槽中心贴 1cm 黑胶带；默认
   `tvis=1` 用 K230 视觉分度（慢转直到下一个胶带居中），`tms` 仅在
   `tvis=0` 或视觉不可用时作为保底定时 120°。
-- **360° 点动**（仅 CH4）：设速度角（<90 正转，>90 反转）与持续时间，
-  到点自动停止；CH4 停止中位可校准到 85~95。
+- **CH4 定时点动**：设速度角（<90 正转，>90 反转）与持续时间，到点自动停止；
+  CH4 的停止中位可校准到 85~95，CH0 固定 90°。
 - **阈值 4.00~5.00V（步进 0.01V）/ 极性 / PID / 加速度**：实时生效。
-- **参数保存**：PID、阈值、极性、探头顺序、加速度、底盘/升降速度、舵机协议与
+- **参数保存**：PID、阈值、极性、探头顺序、加速度、底盘/升降速度与
   中位校准修改后约 **2 秒自动写入 NVS**；也可点 PID 卡片里的“立即保存到 Flash”。
-  **机械臂/舵机标定**（底座各动作角、夹爪开/合、每一步 Z 高度、速度角/行程、
-  横线参数）在“保存并确认本次标定”时整体写入 Flash，上电自动恢复。
-- **示教保存**：手动把底座/夹爪/升降摆到目标位置后，在比赛卡片选择“示教步骤”
-  并点 **“保存当前姿态到该步骤”**，程序读取当前角度/Z 步数写入对应动作并立即
-  存 Flash；配合“执行抓取/放置”可逐步调整每一段动作。
+  **机械臂/舵机标定**（底座各动作角、夹爪开/合、每一步 Z 高度、横线参数）
+  在“保存并确认本次标定”时整体写入 Flash，上电自动恢复。
+- **示教保存**：手动把底座/升降摆到目标位置后，在比赛卡片选择“示教步骤”
+  并点 **“保存当前姿态到该步骤”**，程序读取当前底座角度/Z 步数写入对应动作
+  并立即存 Flash；夹爪同样可以示教张开/夹紧角度。
 
 ### 7.1 比赛卡片使用顺序
 
@@ -447,10 +453,11 @@ idf.py -p COM18 flash monitor
 2. **标定**：展开"动作、视觉、分度与横线标定"，填写实测 Z 步数、底座角度、
    夹爪张开/夹紧角度、视觉基准与容差、盘位速度角/时间、横线检测参数，
    点 **“保存并确认本次标定”**（等价 `/api/competition/config?confirm=1`）。
-   底座是 **MG996R 180° 位置舵机**：`bstow/bpick/btray/bplace` 填 **0~180° 的真实角度**，
-   用网页滑块或示教保存；`bspeed/bsweep` 字段保留但不再生效。
-   夹爪是 **MG996R 180° 位置舵机**：`gopen/gclose` 填张开/夹紧的**真实角度**
-   （例如 30/80），用滑块或示教保存；旧的 `gopenms/gclosems` 字段已不生效。
+   底座是 **MG996R 180° 位置舵机**：`bstow/bpick/btray/bplace` 填 **0~180° 真实角度**，
+   可用滑块或示教保存。
+   夹爪也是**位置舵机**：`gopen/gclose` 填张开/夹紧**真实角度**
+   （默认 120/60）；方向反了就对调这两个值。`gzmin` 是闭爪零位下限，
+   可点 CH8 卡片的“把当前角度设为闭爪零位”自动填入。
    物料盘 3 槽：`tvis=1` 时用视觉分度，填 `tcx/tcy`（胶带目标像素，通常 320/240）、
    `ttol`（居中容差，先 10~15px）、`tstepms`（单次慢转 80~150ms）、`tmax`（最大步数）；
    若关闭视觉（`tvis=0`）才用 `tms` 每格 120° 的脉宽时长；
@@ -458,7 +465,7 @@ idf.py -p COM18 flash monitor
 3. **Z 零点**：把升降停在运输安全位，点 **“设当前 Z 为运输零点”**。
 4. **盘位零点**：把物料盘 slot0 对准装卸点并清空，点 **“设当前盘位为 slot0”**。
 5. **底座基准**：人工把机械臂底座摆到运输角（`bstow`），启动时程序会把它声明
-   为底座逻辑基准。
+   为底座角度基准。
 6. **打开 EN**：底盘与升降 EN 都打开。
 7. **启动**：点 **“▶ 启动三取三放”**，状态从 `MANUAL` 进入 `ARM_STOW`。
 8. **急停**：任何时候点 **“■ 急停（全部停止）”**（`/api/estop`）——
@@ -481,22 +488,21 @@ idf.py -p COM18 flash monitor
 | `/api/mode` | `m=0\|1` | 0 手动，1 循迹 |
 | `/api/en` | `chassis=0\|1` `lift=0\|1` | 1 = 锁轴使能 |
 | `/api/lift` | `v` | 升降点动，只取符号（正=上升/负=下降），速度由 `lift_speed` 决定 |
-| `/api/servo` | `ch` `a` | 位置舵机：CH0/CH8 绝对角度 0~180°（受标定限位）；CH4 连续舵机请用点动/盘位命令 |
+| `/api/servo` | `ch` `a` | CH0/CH8：位置舵机绝对角度 0~180°；CH4 用点动/盘位命令 |
 | `/api/line` | `th` `inv` `rev` `kp` `ki` `kd` `om` `accel` | 阈值/极性/探头顺序/PID/转向上限/加速度 |
 | `/thresh` | `th`（或 `v`） | 黑白阈值 0.0~5.0V（网页滑块只开放 4.00~5.00V，步进 0.01V） |
 | `/speed`（别名 `/api/speed`） | `chassis` `lift` | 底盘 800~4800、升降 1600~10000 微步/秒，立即生效 |
-| `/servo_proto` | `mode=0\|1\|2` | 0 单字节角度，1/2 双字节脉宽（小端/大端） |
-| `/servo_pulse` | `ch` `speed_angle` `duration_ms` `stop?` | 360° 舵机定时点动，到点回中位 |
-| `/servo_center` | `ch` `a` | 校准连续通道停止值（CH0 固定 90°，CH4 可调 85~95） |
-| `/servo_stop` | `ch` | 停止连续舵机（取消点动并回中位）；位置舵机无动作 |
+| `/servo_pulse` | `ch` `speed_angle` `duration_ms` `stop?` | 连续舵机定时点动，到点回中位 |
+| `/servo_center` | `ch` `a` | 校准连续通道停止值（CH0 固定 90°，CH4/CH8 可调 85~95） |
+| `/servo_stop` | `ch` | 停止连续舵机（取消点动并回中位） |
 | `/api/stop` | — | 平滑停车 + 取消舵机点动 + 中止自动比赛（不锁存） |
 | `/api/estop` | — | **急停锁存**：立即停脉冲/底盘/升降/舵机并中止比赛；运动接口返回 423 |
 | `/api/estop/clear` | — | 解除急停锁存，恢复手动控制 |
 | `/settings` | `save=1` | 立即把 PID/阈值/速度/舵机校准写入 NVS（平时约 2s 自动保存） |
 | `/api/competition` | — | 比赛状态 JSON（状态机、零点、K230、视觉、标定） |
-| `/api/competition/cmd` | `cmd=start\|abort\|resume\|skip\|execute\|z_zero\|confirm\|tray_zero\|tray_next\|tray_to`（也接受 `action=` 别名）；`tray_to` 另需 `slot=0..5` | `execute`/`resume` 仅在 `DEBUG_PAUSE` 有效 |
-| `/api/competition/config` | `zpick ztray zplace zmax bstow bpick btray bplace gopen gclose bms gms lsps mcx mcy rcx rcy tol minconf maxiter xsign ysign nudge asps tspeed tms senter sstep sexit tenter tstep tvis tcx tcy ttol tstepms tmax tdir sblack sconfirm sclear srearm sinterval`，可选 `confirm=1` | 保存标定并可选确认（自动写 Flash） |
-| `/api/competition/teach` | `step=bstow\|bpick\|btray\|bplace\|gopen\|gclose\|zpick\|ztray\|zplace` | 把当前底座角度/夹爪角度/升降位置记录到该步骤并写 Flash |
+| `/api/competition/cmd` | `cmd=start\|abort\|resume\|skip\|execute\|z_zero\|confirm\|gripper_zero\|tray_zero\|tray_next\|tray_to`（也接受 `action=` 别名）；`tray_to` 另需 `slot=0..2` | `execute`/`resume` 仅在 `DEBUG_PAUSE` 有效；`gripper_zero` 把夹爪当前角度记为下限 |
+| `/api/competition/config` | `zpick ztray zplace zmax bstow bpick btray bplace gopen gclose gzmin bms gms lsps mcx mcy rcx rcy tol minconf maxiter xsign ysign nudge asps tspeed tms senter sstep sexit tenter tstep tvis tcx tcy ttol tstepms tmax tdir sblack sconfirm sclear srearm sinterval`，可选 `confirm=1` | 保存标定并可选确认（自动写 Flash） |
+| `/api/competition/teach` | `step=bstow\|bpick\|btray\|bplace\|gopen\|gclose\|zpick\|ztray\|zplace` | 把当前底座/夹爪角度或升降位置记录到该步骤并写 Flash |
 
 示例：
 
@@ -505,7 +511,7 @@ curl "http://192.168.1.23/api/move?vy=0.4&vx=0&w=0"
 curl "http://192.168.1.23/thresh?th=4.00"
 curl "http://192.168.1.23/speed?chassis=450&lift=400"
 curl "http://192.168.1.23/api/line?kp=1.2&kd=0.05"
-curl "http://192.168.1.23/api/servo?ch=4&a=135"
+curl "http://192.168.1.23/servo_pulse?ch=8&speed_angle=60&duration_ms=500"
 curl "http://192.168.1.23/servo_pulse?ch=4&speed_angle=60&duration_ms=500"
 curl "http://192.168.1.23/api/competition/config?confirm=1&nudge=3&tol=8"
 curl "http://192.168.1.23/api/competition/cmd?cmd=z_zero"

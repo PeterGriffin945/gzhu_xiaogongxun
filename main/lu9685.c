@@ -1,6 +1,6 @@
 /**
  * @file lu9685.c
- * @brief LU9685 舵机板驱动，支持角度/脉宽协议与连续舵机安全点动
+ * @brief LU9685 舵机板驱动：单字节角度协议 + 连续舵机安全点动
  */
 #include "lu9685.h"
 
@@ -45,39 +45,25 @@ static float s_pos_deg[LU9685_MAX_CH];
 static float s_min_deg[LU9685_MAX_CH];
 static float s_max_deg[LU9685_MAX_CH];
 static float s_travel_deg[LU9685_MAX_CH];
-static volatile uint8_t s_proto = LU9685_PROTO_ANGLE;
 static portMUX_TYPE s_pulse_mux = portMUX_INITIALIZER_UNLOCKED;
 static lu9685_pulse_t s_pulse[LU9685_MAX_CH];
 static bool s_pulse_task_ready;
 
+/* LU9685 单字节角度命令：[通道, 0~180]。
+ * 芯片内部按 50Hz（20ms 帧）生成高电平 0.5~2.5ms 的 PWM：
+ *   0° → 0.5ms，45° → 1.0ms，90° → 1.5ms，135° → 2.0ms，180° → 2.5ms。
+ * 因此位置舵机直接写绝对角度即可到位并保持，不需要 ESP32 自己发 PWM。
+ * 连续舵机（物料盘）写 90° 停转，偏离越远转速越快。 */
 static esp_err_t lu9685_write(uint8_t channel, uint8_t angle)
 {
-    uint8_t mode = s_proto;
-    uint8_t buf[3];
-    size_t len;
-    if (mode == LU9685_PROTO_ANGLE) {
-        buf[0] = channel;
-        buf[1] = angle;
-        len = 2;
-    } else {
-        uint16_t us = (uint16_t)lroundf(500.0f + (float)angle * (2000.0f / 180.0f));
-        buf[0] = channel;
-        if (mode == LU9685_PROTO_PULSE_LO) {
-            buf[1] = (uint8_t)(us & 0xFF);
-            buf[2] = (uint8_t)(us >> 8);
-        } else {
-            buf[1] = (uint8_t)(us >> 8);
-            buf[2] = (uint8_t)(us & 0xFF);
-        }
-        len = 3;
-    }
+    uint8_t buf[2] = { channel, angle };
 
     if (!i2c_bus_lock(I2C_TIMEOUT_MS)) {
         return ESP_ERR_TIMEOUT;
     }
     esp_err_t err = tca_select(TCA_CH_SERVO);
     if (err == ESP_OK) {
-        err = i2c_master_transmit(s_dev, buf, len, I2C_TIMEOUT_MS);
+        err = i2c_master_transmit(s_dev, buf, sizeof(buf), I2C_TIMEOUT_MS);
     }
     i2c_bus_unlock();
     return err;
@@ -218,21 +204,21 @@ esp_err_t lu9685_init(void)
         s_pulse[i].active = false;
         s_pulse[i].faulted = false;
     }
-    /* CH0 底座：MG996R 180° 位置舵机，写绝对角度即到位并保持 */
+    /* CH0 底座：MG996R 180° 位置舵机，写绝对角度 0~180° 即到位并保持 */
     s_mode[LU9685_CH_BASE] = LU9685_MODE_POSITION;
     s_travel_deg[LU9685_CH_BASE] = 180.0f;
     s_min_deg[LU9685_CH_BASE] = 0.0f;
     s_max_deg[LU9685_CH_BASE] = 180.0f;
     s_pos_deg[LU9685_CH_BASE] = 90.0f;
     s_target[LU9685_CH_BASE] = 90;
-    /* CH8 夹爪：也已换成 MG996R 180° 位置舵机，写绝对角度 0~180 */
+    /* CH8 夹爪：MG996R 180° 位置舵机，写绝对角度 0~180° 即到位并保持 */
     s_mode[LU9685_CH_GRIPPER] = LU9685_MODE_POSITION;
     s_travel_deg[LU9685_CH_GRIPPER] = 180.0f;
     s_min_deg[LU9685_CH_GRIPPER] = 0.0f;
     s_max_deg[LU9685_CH_GRIPPER] = 180.0f;
     s_pos_deg[LU9685_CH_GRIPPER] = 90.0f;
     s_target[LU9685_CH_GRIPPER] = 90;
-    /* CH4 物料盘：MG90S 连续旋转 + 定时分度（3 槽，每格 120°），保持不变 */
+    /* CH4 物料盘：MG90S 连续旋转 + 定时/视觉分度（3 槽，每格 120°） */
     s_mode[LU9685_CH_TRAY] = LU9685_MODE_CONTINUOUS;
 
     BaseType_t ret = xTaskCreatePinnedToCore(lu9685_pulse_task, "srv_pulse", 4096, NULL, 3, NULL, 1);
@@ -294,20 +280,6 @@ bool lu9685_pulse_ready(void)
 uint8_t lu9685_address(void)
 {
     return s_addr;
-}
-
-esp_err_t lu9685_set_protocol(uint8_t mode)
-{
-    if (mode > LU9685_PROTO_PULSE_HI) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    s_proto = mode;
-    return ESP_OK;
-}
-
-uint8_t lu9685_get_protocol(void)
-{
-    return s_proto;
 }
 
 esp_err_t lu9685_set_angle(uint8_t channel, uint8_t angle)
@@ -605,7 +577,9 @@ esp_err_t lu9685_set_target_angle(uint8_t channel, uint16_t angle)
         s_angles[channel] = raw_from_deg(channel, target);
         return ESP_OK;
     }
-    s_target[channel] = (angle > 180) ? 180 : angle;
+    /* 连续通道的逻辑行程由 s_travel_deg 决定（CH0 为 360°，其余 180°） */
+    float max_deg = s_travel_deg[channel];
+    s_target[channel] = (angle > max_deg) ? (uint16_t)lroundf(max_deg) : angle;
     return ESP_OK;
 }
 

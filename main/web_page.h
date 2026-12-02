@@ -200,17 +200,11 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
 
   <section class="card">
     <h2>机械臂舵机 <span id="srvbadge" class="badge">LU9685</span></h2>
-    <div class="row" style="margin-top:-4px">
-      <label>协议模式</label>
-      <select id="proto">
-        <option value="0">单字节角度 0~180（默认）</option>
-        <option value="1">双字节脉宽 · 低字节在前</option>
-        <option value="2">双字节脉宽 · 高字节在前</option>
-      </select>
-    </div>
+    <div class="hint" style="margin-top:-2px">CH0 / CH8 是 <b>MG996R 180° 位置舵机</b>：
+      LU9685 输出 50Hz（20ms 帧）、高电平 0.5~2.5ms 的 PWM，写绝对角度即到位并保持。</div>
 
     <div class="srv">
-      <div class="top"><span>底座旋转 CH0 · MG996R 180° 位置舵机</span><b id="a0">90°</b></div>
+      <div class="top"><span>CH0 底座 · 绝对角度 0~180°</span><b id="a0">90°</b></div>
       <div class="srow">
         <button data-rng="s0" data-d="-1">−1°</button>
         <input type="range" id="s0" min="0" max="180" step="1" value="90">
@@ -220,54 +214,44 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
     </div>
 
     <div class="srv">
-      <div class="top"><span>物料盘 CH4 · SG90（连续舵机，用盘位按钮）</span><b id="a4">90°</b></div>
-      <div class="srow">
-        <button data-rng="s4" data-d="-1" disabled>−1°</button>
-        <input type="range" id="s4" min="0" max="180" step="1" value="90" disabled>
-        <button data-rng="s4" data-d="1" disabled>+1°</button>
-        <button class="stop" data-rng="s4" data-mid="1" disabled>中位</button>
-      </div>
-      <div class="btnrow" style="margin-top:8px">
+      <div class="top"><span>CH4 物料盘 · 3 槽每格 120°</span><b id="a4">90°</b></div>
+      <div class="btnrow">
         <button class="ghost" data-slot="0">slot 0</button>
         <button class="ghost" data-slot="1">slot 1</button>
         <button class="ghost" data-slot="2">slot 2</button>
       </div>
+      <div class="btnrow" style="margin-top:8px">
+        <button data-jog="4" data-dir="-1">↺ 慢转</button>
+        <button data-jog="4" data-dir="1">↻ 慢转</button>
+        <button class="stop" data-sstop="4">■ 停</button>
+      </div>
     </div>
 
     <div class="srv">
-      <div class="top"><span>夹爪 CH8 · MG996R 180° 位置舵机</span><b id="a8">90°</b></div>
+      <div class="top"><span>CH8 夹爪 · 绝对角度 0~180°</span><b id="a8">90°</b></div>
       <div class="srow">
         <button data-rng="s8" data-d="-1">−1°</button>
         <input type="range" id="s8" min="0" max="180" step="1" value="90">
         <button data-rng="s8" data-d="1">+1°</button>
         <button class="stop" data-rng="s8" data-mid="1">中位</button>
       </div>
-    </div>
-
-    <div class="srv">
-      <div class="top"><span>位置舵机步进（CH0 底座 / CH8 夹爪）</span><b id="stepInfo">15°</b></div>
-      <div class="row"><label>步进角（°）</label>
-        <input id="stepDeg" type="number" min="1" max="90" step="1" value="15"
-               style="width:90px;padding:6px;border-radius:8px;border:1px solid #273a4c;background:#17222e;color:#e6edf3">
+      <div class="btnrow" style="margin-top:8px">
+        <button id="gripZero" class="ghost" style="flex:1 1 100%">📌 把当前角度设为闭爪零位（下限）</button>
       </div>
-      <div class="btnrow">
-        <button id="baseStepMinus">CH0 −步进</button>
-        <button id="baseStepPlus">CH0 +步进</button>
-        <button id="gripStepMinus">CH8 −步进</button>
-        <button id="gripStepPlus">CH8 +步进</button>
+      <div class="btnrow" style="margin-top:6px">
+        <button id="gripTeachOpen" class="ghost">📌 记录为张开角度</button>
+        <button id="gripTeachClose" class="ghost">📌 记录为夹紧角度</button>
+      </div>
+      <div class="statusline" id="gripDir" style="margin-top:6px;color:var(--dim)">
+        闭合方向：-- · 零位下限 --°
       </div>
     </div>
 
     <div class="pulse">
-      <div class="ttl"><span>连续舵机定时点动（仅 CH4 物料盘）</span><b id="pulseInfo">—</b></div>
-      <div class="row" style="margin-top:6px"><label>通道</label>
-        <select id="pCh">
-          <option value="4">CH4 物料盘（连续）</option>
-        </select>
-      </div>
+      <div class="ttl"><span>CH4 物料盘定时点动</span><b id="pulseInfo">—</b></div>
       <div class="slider"><div class="top"><span>速度角（&lt;90 正转 / &gt;90 反转）</span><b id="pAv">60°</b></div>
         <input type="range" id="pA" min="0" max="180" step="1" value="60"></div>
-      <div class="slider"><div class="top"><span>持续时间</span><b id="pDv">500 ms</b></div>
+      <div class="slider"><div class="top"><span>慢转按钮/点动的持续时间</span><b id="pDv">500 ms</b></div>
         <input type="range" id="pD" min="50" max="3000" step="50" value="500"></div>
       <div class="slider"><div class="top"><span>中位停止校准</span><b id="pCv">90</b></div>
         <input type="range" id="pC" min="85" max="95" step="1" value="90"></div>
@@ -278,13 +262,12 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
     </div>
 
     <div class="hint">
-      滑块拖动时 30ms 节流实时下发；鼠标悬停滑块滚动滚轮可按 1° 微调。<br>
-      <b>CH0 底座</b>：MG996R <b>180° 位置舵机</b>，滑块直接写绝对角度 0~180°，
-      用“位置舵机步进”可按 1~90° 微调。<br>
-      <b>CH8 夹爪</b>：MG996R <b>180° 位置舵机</b>，滑块/步进直接写绝对角度；
-      张开角与夹紧角在比赛卡片标定区示教（gopen / gclose）。<br>
-      <b>CH4 物料盘</b>：连续旋转舵机，3 槽每格 120°，用 slot 按钮分度；
-      速度角与每格时间在标定区设置（tspeed / tms）。
+      <b>CH0 底座</b>：滑块/±1/滚轮写绝对角度（0~180°），到位后保持；
+      自动流程的 bstow / bpick / btray / bplace 就是真实角度。<br>
+      <b>CH8 夹爪</b>：滑块写绝对角度（0~180°），到位后保持；
+      自动流程的 gopen / gclose 就是张开/夹紧角度，方向反了就对调这两个值。<br>
+      <b>CH4 物料盘</b>：slot 按钮按盘位分度；慢转按钮与点动面板共用持续时间，
+      速度角与每格时间在标定区设置（tspeed / tms）；开启视觉分度时改用黑胶带闭环慢转。
     </div>
   </section>
 
@@ -314,6 +297,8 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
         <option value="bpick">底座地面抓取角</option>
         <option value="btray">底座盘位角</option>
         <option value="bplace">底座靶环角</option>
+        <option value="gopen">夹爪张开角</option>
+        <option value="gclose">夹爪夹紧角</option>
         <option value="zpick">地面抓取 Z</option>
         <option value="ztray">盘内取放 Z</option>
         <option value="zplace">靶环放置 Z</option>
@@ -344,6 +329,7 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
         <label class="field">底座靶环角<input type="number" data-cfg="bplace"></label>
         <label class="field">夹爪张开角度<input type="number" data-cfg="gopen"></label>
         <label class="field">夹爪夹紧角度<input type="number" data-cfg="gclose"></label>
+        <label class="field">夹爪零位下限<input type="number" data-cfg="gzmin"></label>
         <label class="field">底座稳定 ms<input type="number" data-cfg="bms"></label>
         <label class="field">夹爪稳定 ms<input type="number" data-cfg="gms"></label>
         <label class="field">Z 定步速度<input type="number" data-cfg="lsps"></label>
@@ -499,34 +485,26 @@ function applySpeedValue(id, lab, value) {
   el.addEventListener("change", () => { S.dragging = null; sendSpeedNow(); });
 });
 
-/* ---- 舵机：实时节流 + 滚轮微调 + 微调/中位按钮 ---- */
+/* ---- 舵机：CH0 / CH8 写绝对角度，CH4 走定时点动 ---- */
 const SRV = [
-  { ch: 0, rng: "s0", lab: "a0" },
-  { ch: 4, rng: "s4", lab: "a4" },
-  { ch: 8, rng: "s8", lab: "a8" }
+  { ch: 0, rng: "s0", lab: "a0", max: 180 },
+  { ch: 8, rng: "s8", lab: "a8", max: 180 }
 ];
 const CENTER = { 0: 90, 4: 90, 8: 90 };
 const srvState = {};
 
 function servoSet(ch, a, force) {
-  const max = ch === 0 ? 360 : 180;
-  a = Math.max(0, Math.min(max, Math.round(a)));
+  const s = SRV.find(x => x.ch === ch);
+  a = Math.max(0, Math.min(s.max, Math.round(a)));
   const st = srvState[ch];
   const send = () => { st.last = performance.now(); api(`/api/servo?ch=${ch}&a=${a}`); };
   clearTimeout(st.timer);
-  if (force || performance.now() - st.last >= 30) {
+  if (force || performance.now() - st.last >= 40) {
     send();
   } else {
-    st.timer = setTimeout(send, 30);   /* 30ms 节流：尾帧必定发出 */
+    st.timer = setTimeout(send, 40);   /* 40ms 节流：尾帧必定发出 */
   }
   return a;
-}
-
-function syncServoUI(ch, a) {
-  const s = SRV.find(x => x.ch === ch);
-  if (!s) return;
-  $(s.rng).value = a;
-  $(s.lab).textContent = a + "°";
 }
 
 SRV.forEach(s => {
@@ -545,8 +523,7 @@ SRV.forEach(s => {
   /* 电脑滚轮 1° 精细调节 */
   el.addEventListener("wheel", e => {
     e.preventDefault();
-    const max = s.ch === 0 ? 360 : 180;
-    const v = Math.max(0, Math.min(max, +el.value + (e.deltaY < 0 ? 1 : -1)));
+    const v = Math.max(0, Math.min(s.max, +el.value + (e.deltaY < 0 ? 1 : -1)));
     el.value = v;
     $(s.lab).textContent = v + "°";
     servoSet(s.ch, v, true);
@@ -556,71 +533,59 @@ SRV.forEach(s => {
 /* 微调 / 中位按钮 */
 document.querySelectorAll(".srow button[data-rng]").forEach(b => {
   b.onclick = () => {
-    const ch = SRV.find(x => x.rng === b.dataset.rng).ch;
-    const el = $(b.dataset.rng);
-    const max = ch === 0 ? 360 : 180;
-    const v = b.dataset.mid ? CENTER[ch]
-                            : Math.max(0, Math.min(max, +el.value + (+b.dataset.d)));
+    const s = SRV.find(x => x.rng === b.dataset.rng);
+    const el = $(s.rng);
+    const v = b.dataset.mid ? CENTER[s.ch]
+                            : Math.max(0, Math.min(s.max, +el.value + (+b.dataset.d)));
     el.value = v;
-    $(SRV.find(x => x.ch === ch).lab).textContent = v + "°";
-    servoSet(ch, v, true);
+    $(s.lab).textContent = v + "°";
+    servoSet(s.ch, v, true);
   };
 });
 
-/* 连续旋转物料盘只允许逻辑仓位分度，不把角度命令当作绝对位置。 */
+/* CH4 物料盘：盘位分度 + 慢转点动 */
 document.querySelectorAll("[data-slot]").forEach(b => {
   b.onclick = () => api(`/api/competition/cmd?cmd=tray_to&slot=${b.dataset.slot}`);
 });
+document.querySelectorAll("[data-jog]").forEach(b => {
+  b.onclick = () => {
+    const speed = +b.dataset.dir < 0 ? 70 : 110;
+    const dur = Math.max(50, Math.min(3000, Math.round(+$("pD").value || 500)));
+    api(`/servo_pulse?ch=4&speed_angle=${speed}&duration_ms=${dur}&stop=${CENTER[4]}`);
+    $("pulseInfo").textContent = `CH4 ${speed}° × ${dur}ms`;
+  };
+});
+document.querySelectorAll("[data-sstop]").forEach(b => {
+  b.onclick = () => {
+    api(`/servo_stop?ch=4`);
+    $("pulseInfo").textContent = `CH4 停止`;
+  };
+});
 
-/* ---- 协议切换 ---- */
-$("proto").onchange = e => api(`/servo_proto?mode=${e.target.value}`);
-
-/* ---- 360° 点动 ---- */
-const pCh = $("pCh"), pA = $("pA"), pD = $("pD"), pC = $("pC");
+/* ---- CH4 点动面板 ---- */
+const pA = $("pA"), pD = $("pD"), pC = $("pC");
 function syncCenterUI() {
-  const ch = +pCh.value;
-  pC.value = CENTER[ch];
-  $("pCv").textContent = CENTER[ch];
+  pC.value = CENTER[4];
+  $("pCv").textContent = CENTER[4];
 }
-pCh.onchange = syncCenterUI;
 pA.oninput = () => { $("pAv").textContent = pA.value + "°"; };
 pD.oninput = () => { $("pDv").textContent = pD.value + " ms"; };
 pC.addEventListener("pointerdown", () => { S.dragging = "pC"; });
 pC.oninput = () => { $("pCv").textContent = pC.value; };
 pC.onchange = () => {
   S.dragging = null;
-  const ch = +pCh.value, v = +pC.value;
-  CENTER[ch] = v;
-  api(`/servo_center?ch=${ch}&a=${v}`);
+  const v = +pC.value;
+  CENTER[4] = v;
+  api(`/servo_center?ch=4&a=${v}`);
 };
 $("pulseGo").onclick = () => {
-  const ch = +pCh.value;
-  api(`/servo_pulse?ch=${ch}&speed_angle=${pA.value}&duration_ms=${pD.value}&stop=${CENTER[ch]}`);
-  $("pulseInfo").textContent = `CH${ch} ${pA.value}° × ${pD.value}ms`;
+  api(`/servo_pulse?ch=4&speed_angle=${pA.value}&duration_ms=${pD.value}&stop=${CENTER[4]}`);
+  $("pulseInfo").textContent = `CH4 ${pA.value}° × ${pD.value}ms`;
 };
 $("pulseStop").onclick = () => {
-  const ch = +pCh.value;
-  api(`/servo_stop?ch=${ch}`);
-  $("pulseInfo").textContent = `CH${ch} 停止`;
+  api(`/servo_stop?ch=4`);
+  $("pulseInfo").textContent = `CH4 停止`;
 };
-
-/* ---- 位置舵机步进（CH0 / CH8），一次只走指定角度 ---- */
-function stepServo(ch, sign) {
-  const step = Math.max(1, Math.min(90, Math.round(+$("stepDeg").value || 15)));
-  $("stepInfo").textContent = step + "°";
-  const cur = S.status ? (ch === 0 ? S.status.srv[0] : S.status.srv[2]) : 90;
-  const target = Math.max(0, Math.min(180, Math.round(cur) + sign * step));
-  servoSet(ch, target, true);
-  syncServoUI(ch, target);
-}
-$("stepDeg").oninput = () => {
-  const v = Math.max(1, Math.min(90, Math.round(+$("stepDeg").value || 15)));
-  $("stepInfo").textContent = v + "°";
-};
-$("baseStepMinus").onclick = () => stepServo(0, -1);
-$("baseStepPlus").onclick = () => stepServo(0, 1);
-$("gripStepMinus").onclick = () => stepServo(8, -1);
-$("gripStepPlus").onclick = () => stepServo(8, 1);
 
 /* ---- 急停 / 解除 ---- */
 $("estopBtn").onclick = () => {
@@ -764,12 +729,10 @@ function render(j) {
   $("pidLine").className = "badge " + (j.mode === 1 ? (j.ls ? "ok" : "bad") : "");
 
   if (S.dragging !== "s0") { $("s0").value = j.srv[0]; $("a0").textContent = j.srv[0] + "°"; }
-  if (S.dragging !== "s4") { $("s4").value = j.srv[1]; $("a4").textContent = j.srv[1] + "°"; }
+  $("a4").textContent = j.srv[1] + "°";
   if (S.dragging !== "s8") { $("s8").value = j.srv[2]; $("a8").textContent = j.srv[2] + "°"; }
-
   CENTER[0] = j.ctr[0]; CENTER[4] = j.ctr[1]; CENTER[8] = j.ctr[2];
   if (S.dragging !== "pC") syncCenterUI();
-  if ($("proto").value !== String(j.proto)) $("proto").value = j.proto;
 
   $("srvbadge").textContent = j.srv_ok ? "LU9685 在线" : "LU9685 离线";
   $("srvbadge").className = "badge " + (j.srv_ok ? "ok" : "bad");
@@ -838,6 +801,28 @@ $("modeComp").onclick = () => compCommand("/api/competition/cmd?cmd=debug&on=0",
 $("modeDebug").onclick = () => compCommand("/api/competition/cmd?cmd=debug&on=1", "已切换到调试模式（横线停车，人工遥控）");
 $("odomReset").onclick = () => compCommand("/api/competition/cmd?cmd=odom_reset", "里程已清零，可手动盲走测量距离");
 $("debugVision").onclick = () => compCommand("/api/competition/cmd?cmd=vision", "K230 已切换到本站识别模式");
+$("gripZero").onclick = async () => {
+  const j = await api("/api/competition/cmd?cmd=gripper_zero");
+  $("compMsg").textContent = j.ok
+    ? "已把当前夹爪角度记为闭爪零位下限，之后角度不会低于该值"
+    : (j.msg || "零位标定失败");
+  if (j.ok) {
+    await pollComp();
+    await poll();
+  }
+};
+async function gripTeach(step, label) {
+  const j = await api(`/api/competition/teach?step=${step}`);
+  $("compMsg").textContent = j.ok
+    ? `已把当前夹爪角度 ${j.value}° 记录为${label}，并写入 Flash`
+    : (j.msg || "记录失败：请先停止运动");
+  if (j.ok) {
+    await pollComp();
+    await poll();
+  }
+}
+$("gripTeachOpen").onclick = () => gripTeach("gopen", "张开角度");
+$("gripTeachClose").onclick = () => gripTeach("gclose", "夹紧角度");
 
 const cfgElements = Array.from(document.querySelectorAll("[data-cfg]"));
 cfgElements.forEach(el => {
@@ -940,6 +925,22 @@ function renderComp(j) {
       }
     });
   }
+
+  /* 夹爪方向指示 + 零位下限 */
+  const gopen = j.cfg.gopen, gclose = j.cfg.gclose, gzmin = j.cfg.gzmin;
+  let dirText;
+  if (gopen > gclose) {
+    dirText = "闭合方向：← 角度减小";
+  } else if (gopen < gclose) {
+    dirText = "闭合方向：→ 角度增大";
+  } else {
+    dirText = "闭合方向：标定异常（张开=夹紧）";
+  }
+  $("gripDir").textContent =
+    `${dirText} · 张开 ${gopen}° / 夹紧 ${gclose}° · 零位下限 ${gzmin}°`;
+  const s8 = $("s8");
+  s8.min = gzmin;   /* 滑块不允许低于闭爪零位 */
+  if (+s8.value < gzmin) s8.value = gzmin;
 }
 
 async function pollComp() {

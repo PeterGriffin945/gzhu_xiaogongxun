@@ -168,7 +168,7 @@ static esp_err_t status_handler(httpd_req_t *req)
         "\"cs\":%.0f,\"lsp\":%.0f,"
         "\"v\":[%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f],"
         "\"b\":[%d,%d,%d,%d,%d,%d,%d,%d],"
-        "\"srv\":[%.0f,%d,%.0f],\"srv_ok\":%d,\"proto\":%d,\"ctr\":[%d,%d,%d],"
+        "\"srv\":[%.0f,%d,%.0f],\"srv_ok\":%d,\"ctr\":[%d,%d,%d],"
         "\"lift\":%.0f,\"err\":%.2f,\"ls\":%d,\"zpos\":%" PRId32 ",\"zmove\":%d,"
         "\"ws\":[%" PRId32 ",%" PRId32 ",%" PRId32 ",%" PRId32 "],"
         "\"seq\":%" PRIu32 ",\"estop\":%d,\"wifi\":%d,\"ip\":\"%s\"}",
@@ -181,7 +181,7 @@ static esp_err_t status_handler(httpd_req_t *req)
         black[0], black[1], black[2], black[3], black[4], black[5], black[6], black[7],
         (double)lu9685_get_pos_deg(LU9685_CH_BASE), lu9685_get_angle(LU9685_CH_TRAY),
         (double)lu9685_get_pos_deg(LU9685_CH_GRIPPER), lu9685_available() ? 1 : 0,
-        (int)lu9685_get_protocol(), lu9685_get_center(LU9685_CH_BASE),
+        lu9685_get_center(LU9685_CH_BASE),
         lu9685_get_center(LU9685_CH_TRAY), lu9685_get_center(LU9685_CH_GRIPPER),
         st.lift_sps, st.line_error, st.line_seen ? 1 : 0,
         stepper_get_position(AXIS_LIFT), stepper_move_active(AXIS_LIFT) ? 1 : 0,
@@ -274,50 +274,20 @@ static esp_err_t servo_handler(httpd_req_t *req)
     if (!lu9685_available()) {
         return send_err(req, "{\"ok\":0,\"msg\":\"LU9685 offline\"}");
     }
-    /* 位置舵机（CH0 底座 / CH8 夹爪 MG996R）：直接写绝对角度 0~180；
-       连续舵机（CH4 物料盘）不允许写角度，走盘位/点动命令。 */
+    /* CH0 底座 / CH8 夹爪：180° 位置舵机，直接写绝对角度 0~180° 并保持。 */
     esp_err_t err;
-    if (lu9685_get_mode((uint8_t)ch) == LU9685_MODE_POSITION) {
+    if (ch == LU9685_CH_BASE || ch == LU9685_CH_GRIPPER) {
         if (a < 0) {
             a = 0;
         } else if (a > 180) {
             a = 180;
         }
-        err = lu9685_set_angle((uint8_t)ch, (uint8_t)a);
+        err = lu9685_move_deg((uint8_t)ch, (float)a);
     } else {
+        /* CH4 物料盘是连续舵机，请走盘位/点动命令。 */
         return send_err(req, "{\"ok\":0,\"msg\":\"continuous servo: use pulse/tray commands\"}");
     }
     return (err == ESP_OK) ? send_ok(req) : send_err(req, "{\"ok\":0,\"msg\":\"servo write failed or out of limits\"}");
-}
-
-static esp_err_t servo_proto_handler(httpd_req_t *req)
-{
-    if (!manual_allowed(req)) {
-        return ESP_OK;
-    }
-    int mode = 0;
-    if (!query_int(req, "mode", &mode) || mode < 0 || mode > 2) {
-        return send_err(req, "{\"ok\":0,\"msg\":\"mode=0|1|2\"}");
-    }
-    static const uint8_t chs[3] = { LU9685_CH_BASE, LU9685_CH_TRAY, LU9685_CH_GRIPPER };
-    /* 正在点动的通道先按旧协议停止，避免切协议后失去自动停止 */
-    for (int i = 0; i < 3; ++i) {
-        if (lu9685_get_mode(chs[i]) == LU9685_MODE_CONTINUOUS &&
-            lu9685_pulse_active(chs[i])) {
-            lu9685_pulse_cancel(chs[i]);
-        }
-    }
-    lu9685_set_protocol((uint8_t)mode);
-    /* 按新协议重发当前姿态：位置舵机保持当前角度，连续舵机回中位停转 */
-    for (int i = 0; i < 3; ++i) {
-        if (lu9685_get_mode(chs[i]) == LU9685_MODE_POSITION) {
-            lu9685_move_deg(chs[i], lu9685_get_pos_deg(chs[i]));
-        } else {
-            lu9685_set_angle(chs[i], lu9685_get_center(chs[i]));
-        }
-    }
-    settings_request_save();
-    return send_ok(req);
 }
 
 static esp_err_t servo_pulse_handler(httpd_req_t *req)
@@ -517,9 +487,8 @@ static esp_err_t competition_status_handler(httpd_req_t *req)
         "\"vision\":{\"mode\":%d,\"color\":%d,\"detected\":%d,\"stable\":%d,\"cx\":%d,\"cy\":%d,\"area\":%d,\"conf\":%d,\"age\":%" PRId64 "},"
         "\"aim\":{\"dx\":%d,\"dy\":%d,\"mmx\":%.1f,\"mmy\":%.1f,\"dist\":%.1f,\"aligned\":%d,\"tol\":%d},"
         "\"cfg\":{\"zpick\":%" PRId32 ",\"ztray\":%" PRId32 ",\"zplace\":%" PRId32 ",\"zmax\":%" PRId32 ","
-        "\"bstow\":%d,\"bpick\":%d,\"btray\":%d,\"bplace\":%d,\"gopen\":%d,\"gclose\":%d,"
-        "\"gopenms\":%d,\"gclosems\":%d,"
-        "\"bms\":%d,\"gms\":%d,\"bspeed\":%d,\"bsweep\":%d,\"lsps\":%.1f,\"mcx\":%d,\"mcy\":%d,\"rcx\":%d,\"rcy\":%d,"
+        "\"bstow\":%d,\"bpick\":%d,\"btray\":%d,\"bplace\":%d,\"gopen\":%d,\"gclose\":%d,\"gzmin\":%d,"
+        "\"bms\":%d,\"gms\":%d,\"lsps\":%.1f,\"mcx\":%d,\"mcy\":%d,\"rcx\":%d,\"rcy\":%d,"
         "\"tol\":%d,\"minconf\":%d,\"maxiter\":%d,\"xsign\":%d,\"ysign\":%d,\"nudge\":%.2f,\"asps\":%.1f,"
         "\"tspeed\":%d,\"tms\":%" PRIu32 ","
         "\"senter\":%" PRId32 ",\"sstep\":%" PRId32 ",\"sexit\":%" PRId32 ","
@@ -545,10 +514,9 @@ static esp_err_t competition_status_handler(httpd_req_t *req)
         cfg.manipulator.z_ground_pick, cfg.manipulator.z_tray, cfg.manipulator.z_ground_place,
         cfg.manipulator.z_max, cfg.manipulator.base_stow, cfg.manipulator.base_pick,
         cfg.manipulator.base_tray, cfg.manipulator.base_place, cfg.manipulator.gripper_open,
-        cfg.manipulator.gripper_closed, cfg.manipulator.gripper_open_ms,
-        cfg.manipulator.gripper_close_ms, cfg.manipulator.base_settle_ms,
-        cfg.manipulator.gripper_settle_ms, cfg.manipulator.base_speed_angle,
-        cfg.manipulator.base_sweep_ms, cfg.manipulator.lift_speed_sps,
+        cfg.manipulator.gripper_closed, cfg.manipulator.gripper_min_deg,
+        cfg.manipulator.base_settle_ms,
+        cfg.manipulator.gripper_settle_ms, cfg.manipulator.lift_speed_sps,
         cfg.material_target_cx, cfg.material_target_cy, cfg.ring_target_cx, cfg.ring_target_cy,
         cfg.vision_tolerance_px, cfg.vision_min_confidence, cfg.max_align_iterations,
         cfg.vision_x_sign, cfg.vision_y_sign, cfg.align_nudge_mm, cfg.align_speed_sps,
@@ -611,7 +579,24 @@ static esp_err_t competition_command_handler(httpd_req_t *req)
         if (!manual_allowed_or_debug(req)) {
             return ESP_OK;
         }
-        if (strcmp(command, "tray_zero") == 0) {
+        if (strcmp(command, "gripper_zero") == 0) {
+            /* 把夹爪当前角度记为闭爪零位（角度下限），之后所有命令不得低于它 */
+            competition_config_t cfg = { 0 };
+            competition_get_config(&cfg);
+            int v = (int)lroundf(lu9685_get_pos_deg(LU9685_CH_GRIPPER));
+            if (v < 0) {
+                v = 0;
+            } else if (v > 179) {
+                v = 179;
+            }
+            cfg.manipulator.gripper_min_deg = (uint16_t)v;
+            competition_status_t st = { 0 };
+            competition_get_status(&st);
+            err = competition_set_config(&cfg, st.config_confirmed);
+            if (err == ESP_OK) {
+                settings_save_competition(&cfg, st.config_confirmed);
+            }
+        } else if (strcmp(command, "tray_zero") == 0) {
             err = tray_controller_set_zero();
         } else if (strcmp(command, "tray_next") == 0) {
             err = tray_controller_start_next();
@@ -652,12 +637,9 @@ static esp_err_t competition_config_handler(httpd_req_t *req)
     READ_CFG_INT("bplace", cfg.manipulator.base_place);
     READ_CFG_INT("gopen", cfg.manipulator.gripper_open);
     READ_CFG_INT("gclose", cfg.manipulator.gripper_closed);
-    READ_CFG_INT("gopenms", cfg.manipulator.gripper_open_ms);
-    READ_CFG_INT("gclosems", cfg.manipulator.gripper_close_ms);
+    READ_CFG_INT("gzmin", cfg.manipulator.gripper_min_deg);
     READ_CFG_INT("bms", cfg.manipulator.base_settle_ms);
     READ_CFG_INT("gms", cfg.manipulator.gripper_settle_ms);
-    READ_CFG_INT("bspeed", cfg.manipulator.base_speed_angle);
-    READ_CFG_INT("bsweep", cfg.manipulator.base_sweep_ms);
     READ_CFG_FLOAT("lsps", cfg.manipulator.lift_speed_sps);
     READ_CFG_INT("mcx", cfg.material_target_cx);
     READ_CFG_INT("mcy", cfg.material_target_cy);
@@ -733,9 +715,12 @@ static esp_err_t competition_teach_handler(httpd_req_t *req)
     } else if (strcmp(step, "bplace") == 0) {
         value = lroundf(lu9685_get_pos_deg(LU9685_CH_BASE));
         cfg.manipulator.base_place = (uint16_t)value;
-    } else if (strcmp(step, "gopen") == 0 || strcmp(step, "gclose") == 0) {
-        /* 夹爪已是连续舵机：没有“当前角度”可示教，请在配置里直接填速度角与通电时间 */
-        return send_err(req, "{\"ok\":0,\"msg\":\"gripper is continuous: set speed/time in config\"}");
+    } else if (strcmp(step, "gopen") == 0) {
+        value = lroundf(lu9685_get_pos_deg(LU9685_CH_GRIPPER));
+        cfg.manipulator.gripper_open = (uint16_t)value;
+    } else if (strcmp(step, "gclose") == 0) {
+        value = lroundf(lu9685_get_pos_deg(LU9685_CH_GRIPPER));
+        cfg.manipulator.gripper_closed = (uint16_t)value;
     } else if (strcmp(step, "zpick") == 0) {
         value = stepper_get_position(AXIS_LIFT);
         if (value < 0) {
@@ -807,7 +792,6 @@ esp_err_t web_server_start(void)
         { .uri = "/thresh", .method = HTTP_GET, .handler = thresh_handler },
         { .uri = "/speed", .method = HTTP_GET, .handler = speed_handler },
         { .uri = "/api/speed", .method = HTTP_GET, .handler = speed_handler },
-        { .uri = "/servo_proto", .method = HTTP_GET, .handler = servo_proto_handler },
         { .uri = "/servo_pulse", .method = HTTP_GET, .handler = servo_pulse_handler },
         { .uri = "/servo_center", .method = HTTP_GET, .handler = servo_center_handler },
         { .uri = "/servo_stop", .method = HTTP_GET, .handler = servo_stop_handler },

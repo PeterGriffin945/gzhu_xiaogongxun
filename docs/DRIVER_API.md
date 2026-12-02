@@ -67,9 +67,9 @@
 
 | 用途 | LU9685 通道 | 备注 |
 |---|---|---|
-| 底座旋转 | CH0 | MG996R **180° 位置舵机**，绝对角度 0~180 |
-| 物料盘 | CH4 | MG90S 连续舵机，定时分度 120°（保持不变） |
-| 夹爪 | CH8 | MG996R **180° 位置舵机**，绝对角度 0~180 |
+| 底座旋转 | CH0 | MG996R **180° 位置舵机**，绝对角度 0~180° |
+| 物料盘 | CH4 | MG90S 连续舵机，定时/视觉分度 120° |
+| 夹爪 | CH8 | MG996R **180° 位置舵机**，绝对角度 0~180° |
 
 ### 1.4 机械参数（`app_config.h`，必须按实车改）
 
@@ -269,14 +269,8 @@ float     ads1115_get_voltage(int index);           // 0~7
 
 ```c
 typedef enum {
-    LU9685_PROTO_ANGLE    = 0,   // [ch, 0~180]           默认
-    LU9685_PROTO_PULSE_LO = 1,   // [ch, pulse_lo, pulse_hi]  500~2500us
-    LU9685_PROTO_PULSE_HI = 2,   // [ch, pulse_hi, pulse_lo]
-} lu9685_proto_t;
-
-typedef enum {
-    LU9685_MODE_POSITION   = 0,  // MG996 类位置舵机：写一次角度即到位保持
-    LU9685_MODE_CONTINUOUS = 1,  // 连续旋转舵机（物料盘）
+    LU9685_MODE_POSITION   = 0,  // MG996R 180° 位置舵机：写角度即到位保持（CH0 / CH8）
+    LU9685_MODE_CONTINUOUS = 1,  // 连续旋转舵机（CH4 物料盘）
 } lu9685_mode_t;
 
 esp_err_t lu9685_init(void);
@@ -293,9 +287,6 @@ esp_err_t lu9685_step_deg(uint8_t channel, float delta_deg); // 相对步进（�
 float     lu9685_get_pos_deg(uint8_t channel);
 esp_err_t lu9685_set_limits_deg(uint8_t channel, float min_deg, float max_deg);
 void      lu9685_get_limits_deg(uint8_t channel, float *min_deg, float *max_deg);
-
-esp_err_t lu9685_set_protocol(uint8_t mode);   // 0/1/2，立即生效
-uint8_t   lu9685_get_protocol(void);
 
 esp_err_t lu9685_set_angle(uint8_t channel, uint8_t angle);   // 原始 0~180
 uint8_t   lu9685_get_angle(uint8_t channel);                  // 原始角度
@@ -320,34 +311,22 @@ uint16_t  lu9685_get_target_angle(uint8_t channel);
 esp_err_t lu9685_set_target_angle(uint8_t channel, uint16_t angle); // 声明姿态，不转
 ```
 
-- **通道模式**：CH0 底座、CH4 物料盘默认 `CONTINUOUS`（定时点动）；
-  CH8 夹爪默认 `POSITION`（位置舵机）。位置通道调用 `pulse_start` 一律返回
-  `ESP_ERR_INVALID_STATE`；连续通道调用 `move_deg` 也返回错误，
-  必须走 `move_timed` / `pulse_start`。
-- **CH0 定时点动**：`move_timed(ch, target_deg, speed_angle, ms_per_180, ...)`
-  先把目标按软限位夹紧到 **0~360°**，再按
-  `duration = |目标-当前| × ms_per_180 / 180` 启动定时脉冲，到点自动写回中位停止。
-  单次时长硬上限 `SERVO_MAX_JOG_MS`（默认 10000ms），标定值再大也不会一直转；
-  超出时目标角会被截断到 `SERVO_MAX_JOG_MS` 对应的角度。
-  `speed_angle`（10~170）与 `ms_per_180` 由比赛标定的 `bspeed/bsweep` 提供。
-- **位置舵机（CH8）**：`move_deg` 写一次原始角度即到位并保持；所有命令都会先按
-  `set_limits_deg()` 的软限位夹紧。CH8 行程 0~180°，软限位由
-  `manipulator_configure()` 按标定的 `gripper_open/gripper_closed` 区间自动设置。
+- **通道模式**：CH0 / CH8 为 `POSITION`（180° 位置舵机），CH4 为 `CONTINUOUS`
+  （物料盘）。位置通道写绝对角度即到位并保持；连续通道调用 `move_deg` 返回
+  `ESP_ERR_INVALID_STATE`，必须走 `move_timed` / `pulse_start`。
+- **PWM 映射**：`lu9685_write()` 只发 `[通道, 0~180]`，LU9685 内部按 50Hz
+  （20ms 帧）产生 0.5~2.5ms 高电平：0°=0.5ms、45°=1.0ms、90°=1.5ms、
+  135°=2.0ms、180°=2.5ms。ESP32 不需要自己发 PWM。
+- **CH0 底座 / CH8 夹爪**：`move_deg(ch, 0~180)` 写一次绝对角度并保持，
+  所有命令先按 `set_limits_deg()` 的软限位夹紧；`bms/gms` 为到位后的稳定等待。
 - 板子离线时：`lu9685_available()==false`，写角度返回
   `ESP_ERR_INVALID_STATE`，**不会更新缓存**。
-- `pulse_start`（仅连续通道）先发 `speed_angle`，**后台任务**在 `duration_ms`
-  后发停止角；同一通道再次调用会重新计时；`duration_ms` 限幅
-  `SERVO_MAX_JOG_MS`（10000ms）。
-- **CH0 底座停止角固定 90°**（`SERVO_BASE_STOP_DEG`）：无论调用方传什么，
-  位置为 90 才会停；`set_center(CH0, …)` 也会被强制回 90。停止角写成功后
-  后台任务再追加 3 次确认写入；若写失败会置 `pulse_faulted` 并每 500ms 持续
-  重试，**不会放弃等待**。CH4 使用可校准中位（85~95）。
-- `pulse_cancel` 对连续通道清除计时并写回停止角；对位置通道仅清除计时、不产生动作。
-- 连续舵机（CH0/CH4）：`90` 附近停转，偏离越远越快。用
-  `pulse_start(ch, 60, 500, -1)` 即是“正转约半秒”。
-- **`move_timed`**：位置通道等价于 `move_deg(target)`（`duration_ms_out=0`，
-  由调用方用 settle 时间等待）；连续通道先按 0~360° 软限位夹紧目标，
-  再把 `|Δ| × ms_per_180 / 180` 换算成持续时间（上限 10000ms）后点动。
+- **CH4 物料盘**：连续舵机，90° 附近停转，偏离越远越快。
+  `pulse_start(CH4, speed_angle, duration_ms, -1)` 点动后自动回中位；
+  `duration_ms` 限幅 `SERVO_MAX_JOG_MS`（10000ms）。停止角可通过
+  `set_center(CH4, 85~95)` 校准。
+- 停止角写入成功后后台任务再追加 3 次确认写入；若写失败会置
+  `pulse_faulted` 并每 500ms 持续重试，**不会放弃等待**。
 - 底座姿态声明：开赛时 `competition_start()` 用
   `set_target_angle(CH0, bstow)` 声明当前物理姿态为运输角（不产生动作），
   启动前需人工把底座摆到该角度。
@@ -653,16 +632,14 @@ typedef struct {
     int32_t z_tray;             // 盘内取放 Z，步；0..z_max
     int32_t z_ground_place;     // 靶环放置 Z，步；0..z_max
     int32_t z_max;              // Z 最大软限位，微步；1600..1600000
-    uint16_t base_stow;         // 底座运输角，0~360（位置舵机逻辑角）
-    uint16_t base_pick;         // 底座地面抓取角，0~360
-    uint16_t base_tray;         // 底座盘位角，0~360
-    uint16_t base_place;        // 底座靶环角，0~360
-    uint8_t gripper_open;       // 夹爪张开角，0~180，且 ≠ closed
-    uint8_t gripper_closed;     // 夹爪闭合角，0~180，且 ≠ open
-                                // 两者自动构成夹爪软限位区间
-    uint8_t base_speed_angle;   // CH0 定时点动速度角 10~170（<90 正转）
-    uint16_t base_sweep_ms;     // CH0 转 180° 所需时间 200~10000ms（角度标定）
-    uint16_t base_settle_ms;    // 底座到位稳定，0~5000ms（建议 600~1200）
+    uint16_t base_stow;         // 底座运输角，绝对角度 0~180
+    uint16_t base_pick;         // 底座地面抓取角，0~180
+    uint16_t base_tray;         // 底座盘位角，0~180
+    uint16_t base_place;        // 底座靶环角，0~180
+    uint16_t gripper_open;      // 夹爪张开角，0~180，且 ≠ closed
+    uint16_t gripper_closed;    // 夹爪夹紧角，0~180，且 ≠ open
+    uint16_t gripper_min_deg;   // 闭爪零位下限，0~179；命令不会低于它
+    uint16_t base_settle_ms;    // 底座到位稳定，0~5000ms（建议 300~800）
     uint16_t gripper_settle_ms; // 夹爪到位稳定，0~5000ms
     float lift_speed_sps;       // Z 定步峰值速度，1600~10000 微步/秒
 } manipulator_config_t;
@@ -797,15 +774,14 @@ const char *competition_error_name(competition_error_t error);
 | `manipulator.z_tray` | 微步 | 40000 | 0 … `z_max` |
 | `manipulator.z_ground_place` | 微步 | 96000 | 0 … `z_max` |
 | `manipulator.z_max` | 微步 | 160000 | 1600 … 1600000 |
-| `manipulator.base_stow` | 逻辑° | 90 | 0 … 360 |
-| `manipulator.base_pick` | 逻辑° | 0 | 0 … 360 |
-| `manipulator.base_tray` | 逻辑° | 180 | 0 … 360 |
-| `manipulator.base_place` | 逻辑° | 0 | 0 … 360 |
-| `manipulator.gripper_open` | ° | 30 | 0 … 180，且 ≠ `gripper_closed` |
-| `manipulator.gripper_closed` | ° | 80 | 0 … 180，且 ≠ `gripper_open` |
-| `manipulator.base_speed_angle` | ° | 60 | 10 … 170（<90 正转） |
-| `manipulator.base_sweep_ms` | ms | 2400 | 200 … 10000 |
-| `manipulator.base_settle_ms` | ms | 450 | 0 … 5000 |
+| `manipulator.base_stow` | ° | 90 | 0 … 180 |
+| `manipulator.base_pick` | ° | 0 | 0 … 180 |
+| `manipulator.base_tray` | ° | 180 | 0 … 180 |
+| `manipulator.base_place` | ° | 0 | 0 … 180 |
+| `manipulator.gripper_open` | ° | 120 | 张开角，0 … 180，且 ≠ `gripper_closed` |
+| `manipulator.gripper_closed` | ° | 60 | 夹紧角，0 … 180，且 ≠ `gripper_open` |
+| `manipulator.gripper_min_deg` | ° | 0 | 闭爪零位下限 0 … 179；所有命令不会低于它 |
+| `manipulator.base_settle_ms` | ms | 700 | 0 … 5000 |
 | `manipulator.gripper_settle_ms` | ms | 300 | 0 … 5000 |
 | `manipulator.lift_speed_sps` | 微步/秒 | 6400 | 1600 … 10000 |
 | `material_target_cx` | px | 160 | 0 … 319（QVGA 宽 320） |
@@ -954,22 +930,21 @@ LU9685 离线时 `/api/servo` 返回 400；自动比赛运行中，手动执行�
 | `/api/mode` | `m=0\|1` | 0 手动 / 1 循迹 |
 | `/api/en` | `chassis=0\|1` `lift=0\|1` | 1 = 锁轴 |
 | `/api/lift` | `v` | 只取符号，速度取 `lift_speed` |
-| `/api/servo` | `ch` `a` | 位置舵机：CH0/CH8 绝对角度 0~180°（受标定限位）；CH4 连续舵机拒绝 |
+| `/api/servo` | `ch` `a` | CH0/CH8 位置舵机绝对角度 0~180°；CH4 用 `/servo_pulse` |
 | `/thresh` | `th`（或 `v`） | 阈值 0.0~5.0 V |
 | `/api/line` | `th` `inv` `rev` `kp` `ki` `kd` `om` `accel`（`base` 兼容） | 循迹参数 |
 | `/speed`（别名 `/api/speed`） | `chassis` `lift` | 底盘 800~4800、升降 1600~10000 微步/秒 |
-| `/servo_proto` | `mode=0\|1\|2` | 切换协议并重发三路角度 |
-| `/servo_pulse` | `ch` `speed_angle` `duration_ms` `stop?` | 360° 舵机定时点动 |
-| `/servo_center` | `ch` `a` | 连续通道停止中位；CH0 固定 90°，CH4 可调 85~95 |
-| `/servo_stop` | `ch` | 连续舵机取消点动并回中位；位置舵机无动作 |
+| `/servo_pulse` | `ch` `speed_angle` `duration_ms` `stop?` | 连续舵机定时点动，到点回中位 |
+| `/servo_center` | `ch` `a` | 连续通道停止中位；CH0 固定 90°，CH4/CH8 可调 85~95 |
+| `/servo_stop` | `ch` | 连续舵机取消点动并回中位 |
 | `/api/stop` | — | 平滑停车 + 取消舵机点动 + 中止自动比赛（不锁存） |
 | `/api/estop` | — | 急停锁存（立即停脉冲/底盘/升降/舵机，中止比赛） |
 | `/api/estop/clear` | — | 解除急停锁存 |
 | `/settings` | `save=1` | 立即保存调参到 NVS（平时约 2s 自动保存） |
 | `/api/competition` | — | 比赛状态 JSON（见 4.14.2） |
-| `/api/competition/cmd` | `cmd=start\|abort\|resume\|skip\|execute\|z_zero\|confirm\|tray_zero\|tray_next\|tray_to\|debug\|vision\|odom_reset`（也接受 `action=` 别名）；`tray_to` 另需 `slot=0..2`；`debug` 需 `on=0\|1` | `execute`/`vision`/`resume` 仅在 `DEBUG_PAUSE` 有效；`debug` 运行中不可切换 |
+| `/api/competition/cmd` | `cmd=start\|abort\|resume\|skip\|execute\|z_zero\|confirm\|gripper_zero\|tray_zero\|tray_next\|tray_to\|debug\|vision\|odom_reset`（也接受 `action=` 别名）；`tray_to` 另需 `slot=0..2`；`debug` 需 `on=0\|1` | `execute`/`vision`/`resume` 仅在 `DEBUG_PAUSE` 有效；`debug` 运行中不可切换；`gripper_zero` 把夹爪当前角度记为下限 |
 | `/api/competition/config` | 见 4.12.1 的字段名；`confirm=1` 同时确认 | 保存/确认标定（自动写 Flash） |
-| `/api/competition/teach` | `step=bstow\|bpick\|btray\|bplace\|gopen\|gclose\|zpick\|ztray\|zplace` | 记录当前姿态到该步骤并写 Flash |
+| `/api/competition/teach` | `step=bstow\|bpick\|btray\|bplace\|gopen\|gclose\|zpick\|ztray\|zplace` | 记录当前底座/夹爪角度或 Z 位置到该步骤并写 Flash；`gopen/gclose` 即张开/夹紧角度 |
 | `/favicon.ico` | — | 204 |
 
 说明：
@@ -989,7 +964,7 @@ LU9685 离线时 `/api/servo` 返回 400；自动比赛运行中，手动执行�
   "cs":300, "lsp":300,
   "v":[0.12,0.13,0.11,0.12,0.14,0.12,0.13,0.12],
   "b":[1,1,1,1,1,1,1,1],
-  "srv":[90,90,90], "srv_ok":1, "proto":0, "ctr":[90,90,90],
+  "srv":[90,90,90], "srv_ok":1, "ctr":[90,90,90],
   "lift":0, "err":0.00, "ls":0, "zpos":0, "zmove":0,
   "ws":[450,450,450,450],
   "seq":128, "estop":0, "wifi":1, "ip":"192.168.1.23"
@@ -1007,9 +982,9 @@ LU9685 离线时 `/api/servo` 返回 400；自动比赛运行中，手动执行�
 | `cs/lsp` | 底盘航速 / 升降速度（步/秒） |
 | `v[8]` | 8 路电压 V（探头 1→8） |
 | `b[8]` | 黑白判定 0/1 |
-| `srv[3]` | CH0/CH4/CH8 缓存角度 |
+| `srv[3]` | CH0、CH8 绝对角度 / CH4 最近一次速度角 |
 | `srv_ok` | LU9685 是否在线 |
-| `proto/ctr[3]` | 舵机协议 / 三路中位校准值 |
+| `ctr[3]` | 三路中位校准值 |
 | `lift` | 当前升降步频（带符号） |
 | `err/ls` | 循迹误差 / 是否看到线 |
 | `zpos` | 升降轴开环位置计数（步） |
@@ -1034,9 +1009,8 @@ LU9685 离线时 `/api/servo` 返回 400；自动比赛运行中，手动执行�
             "cx":0,"cy":0,"area":0,"conf":0,"age":-1},
   "aim":{"dx":0,"dy":0,"mmx":0.0,"mmy":0.0,"dist":0.0,"aligned":0,"tol":8},
   "cfg":{"zpick":96000,"ztray":40000,"zplace":96000,"zmax":160000,
-         "bstow":90,"bpick":0,"btray":180,"bplace":0,"gopen":30,"gclose":80,
-         "gopenms":500,"gclosems":700,
-         "bms":450,"gms":300,"bspeed":60,"bsweep":2400,"lsps":6400.0,
+         "bstow":90,"bpick":0,"btray":180,"bplace":0,"gopen":120,"gclose":60,"gzmin":0,
+         "bms":700,"gms":300,"lsps":6400.0,
          "mcx":320,"mcy":240,"rcx":320,"rcy":240,
          "tol":8,"minconf":10,"maxiter":5,"xsign":1,"ysign":1,"nudge":25.0,"asps":3200.0,
          "tspeed":60,"tms":1000,
@@ -1082,7 +1056,7 @@ LU9685 离线时 `/api/servo` 返回 400；自动比赛运行中，手动执行�
 | `aim.tol` | 当前像素容差 |
 | `cfg.senter/sstep/sexit` | 物料区盲走距离 mm：横线→首料、物料间距、抓完 3 个回线（可为负） |
 | `cfg.tenter/tstep` | 靶环区盲走距离 mm：横线→首环、靶环间距 |
-| `cfg.gopenms/gclosems` | 旧连续夹爪字段，保留兼容但**已不生效**（CH8 现为位置舵机） |
+| `cfg.gzmin` | 夹爪闭爪零位下限角；所有 CH8 命令不会低于它 |
 | `cfg.tvis` | 1 = 物料盘用 K230 黑胶带视觉分度；0 = 保底定时 120° |
 | `cfg.tcx/tcy/ttol` | 黑胶带目标像素与居中容差 |
 | `cfg.tstepms/tmax/tdir` | 单次慢转脉冲 ms / 最大修正步数 / 搜索方向 ±1 |
@@ -1102,13 +1076,13 @@ bool      settings_last_save_ok(void);
 - 循迹：`kp / ki / kd / threshold / max_omega / black_high / reverse`
 - 步进：`accel`
 - 底盘：`chassis_sps / lift_sps`
-- 舵机：协议模式、CH0/CH4/CH8 中位校准
+- 舵机：CH0/CH4/CH8 中位校准
 
 规则：
 
 - `settings_init()` 必须在 `line_follow_init()`、`chassis_init()`、`lu9685_init()`
   之后调用；无保存数据时保持各模块默认值。
-- 网页调用 `/thresh`、`/api/line`、`/speed`、`/servo_proto`、`/servo_center`
+- 网页调用 `/thresh`、`/api/line`、`/speed`、`/servo_center`
   会自动标记保存；**自动比赛配置（competition_config）不在本 blob 内**，
   仍按比赛卡片流程每次确认。
 - 保存值经过各 setter 的限幅与 `isfinite` 检查，损坏/版本不符的 blob 会被忽略。
@@ -1120,7 +1094,7 @@ esp_err_t settings_save_competition(const competition_config_t *config, bool con
 esp_err_t settings_load_competition(competition_config_t *config, bool *confirmed);
 ```
 
-- 内容：底座各动作角（0~360）、夹爪开/合角、各步骤 Z 高度、`bspeed/bsweep`、
+- 内容：底座各动作角（0~180）、夹爪开/合角、各步骤 Z 高度、
   `bms/gms`、视觉/横线参数与确认状态。
 - `main()` 在 `competition_init()` 之后调用加载并 `competition_set_config()`，
   动作脚本下次上电直接使用，无需重填。
@@ -1316,8 +1290,9 @@ chassis_set_mode(CHASSIS_MODE_LINE);
 ### 7.3 舵机定位与 360° 点动
 
 ```c
-lu9685_set_angle(LU9685_CH_BASE, 135);                  // 位置舵机
-lu9685_pulse_start(LU9685_CH_TRAY, 60, 500, -1);         // 360° 舵机正转 0.5s 后回中位
+lu9685_move_deg(LU9685_CH_BASE, 135);                    // 底座转到 135°
+lu9685_move_deg(LU9685_CH_GRIPPER, 30);                  // 夹爪转到 30°
+lu9685_pulse_start(LU9685_CH_TRAY, 60, 500, -1);         // 物料盘点动 0.5s 后回中位
 ```
 
 ### 7.4 开环定步升降与短距对位
@@ -1389,8 +1364,10 @@ ESP_ERROR_CHECK(competition_start());
    `z_zero_valid` 与 `tray.zero_valid` 都清零；必须重新设 Z 零点和盘位零点。
 8. **初始化顺序**：`stepper_init()` 必须最先，否则 EN 可能在上电瞬间保持低电平使电机发热。
 9. **I2C 不加锁**：自己写 I2C 代码时漏掉 `i2c_bus_lock` 会在高频采样下偶发读错通道。
-10. **LU9685 协议**：若定位无效且持续转动，先用 `/servo_proto?mode=1` 或 `2` 试；
-    仍持续转动说明是 360° 连续舵机，改用 `lu9685_pulse_start`。
+10. **LU9685 舵机类型**：CH0/CH8 是 180° 位置舵机（`POSITION`），写绝对角度即
+    到位保持；CH4 是连续舵机（`CONTINUOUS`），用 `pulse_start` 点动。
+    LU9685 内部把 0~180 映射为 50Hz、0.5~2.5ms 的 PWM。若位置舵机不动，
+    先确认舵机电源（5V 独立供电、与 LU9685 共地）和信号线，而不是改角度协议。
 11. **看门狗**：HTTP 松键后前端会发 0；自写客户端必须每 <400ms 刷新移动指令。
 12. **EN 关闭**：会把目标速度清 0 并取消定步，重新使能后需要重新下发速度指令。
 13. **方向反了**：优先调 `stepper_set_dir_invert(axis, true)`，不要改接线或公式。
@@ -1430,7 +1407,7 @@ ESP_ERROR_CHECK(competition_start());
 | `main/mecanum.c` | 逆运动学与单位换算 |
 | `main/i2c_bus.c` | 总线、TCA9548A、互斥锁 |
 | `main/ads1115.c` | 双 ADS 乒乓采样任务 |
-| `main/lu9685.c` | 三协议舵机 + 点动定时任务 |
+| `main/lu9685.c` | 单字节角度舵机 + 点动定时任务 |
 | `main/line_follow.c` | 加权 PID |
 | `main/chassis.c` | 100Hz 控制环、模式仲裁、看门狗、定步平移、升降软限位 |
 | `main/vision_protocol.c` | 视觉帧常量、CRC8、解析/编码 |

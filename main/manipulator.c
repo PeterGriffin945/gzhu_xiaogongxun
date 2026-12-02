@@ -64,14 +64,15 @@ void manipulator_configure(const manipulator_config_t *config)
     }
     s_config = *config;
 
-    /* CH0 底座、CH8 夹爪都已换成 MG996R 180° 位置舵机。
-       底座限制 0~180°；夹爪软限位取标定的开/合角度区间，避免顶死。 */
+    /* CH0 底座、CH8 夹爪都是 MG996R 180° 位置舵机：
+       写绝对角度 0~180° 即到位并保持，不需要速度角/行程时间。
+       夹爪下限取标定的闭爪零位，所有命令（含自动流程）都会被夹紧到该值以上。 */
+    float gmin = (float)s_config.gripper_min_deg;
+    if (gmin >= 180.0f) {
+        gmin = 179.0f;
+    }
     lu9685_set_limits_deg(LU9685_CH_BASE, 0.0f, 180.0f);
-    float grip_lo = (s_config.gripper_open < s_config.gripper_closed)
-                        ? (float)s_config.gripper_open : (float)s_config.gripper_closed;
-    float grip_hi = (s_config.gripper_open > s_config.gripper_closed)
-                        ? (float)s_config.gripper_open : (float)s_config.gripper_closed;
-    lu9685_set_limits_deg(LU9685_CH_GRIPPER, grip_lo, grip_hi);
+    lu9685_set_limits_deg(LU9685_CH_GRIPPER, gmin, 180.0f);
 }
 
 esp_err_t manipulator_start(manipulator_operation_t operation)
@@ -103,7 +104,7 @@ esp_err_t manipulator_start(manipulator_operation_t operation)
     return ESP_OK;
 }
 
-/* CH8 夹爪：MG996R 180° 位置舵机，直接写绝对角度并等待稳定。 */
+/* CH8 夹爪：MG996R 180° 位置舵机，写绝对角度并等待到位。 */
 static esp_err_t start_gripper(uint16_t angle, uint16_t settle_ms)
 {
     esp_err_t err = lu9685_move_deg(LU9685_CH_GRIPPER, (float)angle);
@@ -114,17 +115,13 @@ static esp_err_t start_gripper(uint16_t angle, uint16_t settle_ms)
     return err;
 }
 
-/* CH0 底座：180° 位置舵机，move_timed 在位置模式下会直接写绝对角度。 */
+/* CH0 底座：MG996R 180° 位置舵机，写绝对角度并等待到位。 */
 static esp_err_t start_base(uint16_t angle, uint16_t settle_ms)
 {
-    uint32_t duration = 0;
-    esp_err_t err = lu9685_move_timed(LU9685_CH_BASE, angle,
-                                      s_config.base_speed_angle,
-                                      s_config.base_sweep_ms,
-                                      -1, &duration);
+    esp_err_t err = lu9685_move_deg(LU9685_CH_BASE, (float)angle);
     if (err == ESP_OK) {
         s_wait_servo = true;
-        s_wait_until_ms = now_ms() + duration + settle_ms;
+        s_wait_until_ms = now_ms() + settle_ms;
     }
     return err;
 }

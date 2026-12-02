@@ -107,13 +107,13 @@ static void default_config(competition_config_t *config)
             .base_pick = 0,
             .base_tray = 180,
             .base_place = 0,
-            .gripper_open = 30,          /* MG996R 180° 位置舵机：张开角 */
-            .gripper_closed = 80,        /* 夹紧角 */
-            .gripper_open_ms = 500,
-            .gripper_close_ms = 700,     /* 顶到限位后再多夹一会儿 */
-            .base_speed_angle = ARM_BASE_SPEED_ANGLE_DEFAULT,
-            .base_sweep_ms = ARM_BASE_SWEEP_MS_DEFAULT,
-            .base_settle_ms = 700,   /* 位置舵机按实际行程留足到位时间 */
+            /* 180° 位置舵机：张开/夹紧为绝对角度。
+               实测速度角 60 对应夹紧方向、120 对应张开方向，故默认 120/60；
+               若实物方向仍相反，把 gopen 与 gclose 对调即可。 */
+            .gripper_open = 120,
+            .gripper_closed = 60,
+            .gripper_min_deg = 0,     /* 上电后人工标定闭爪零位 */
+            .base_settle_ms = 700,
             .gripper_settle_ms = 300,
             .lift_speed_sps = LIFT_SPEED_DEFAULT,
         },
@@ -158,11 +158,8 @@ static bool valid_config(const competition_config_t *config)
         m->z_ground_place < 0 || m->z_ground_place > m->z_max ||
         m->base_stow > 180 || m->base_pick > 180 || m->base_tray > 180 ||
         m->base_place > 180 || m->gripper_open > 180 || m->gripper_closed > 180 ||
+        m->gripper_min_deg >= 180 ||
         m->gripper_open == m->gripper_closed || m->base_settle_ms > 5000 ||
-        m->gripper_open_ms < 50 || m->gripper_open_ms > 3000 ||
-        m->gripper_close_ms < 50 || m->gripper_close_ms > 3000 ||
-        m->base_speed_angle < 10 || m->base_speed_angle > 170 ||
-        m->base_sweep_ms < 200 || m->base_sweep_ms > 10000 ||
         m->gripper_settle_ms > 5000 || !isfinite(m->lift_speed_sps) ||
         m->lift_speed_sps < LIFT_SPEED_MIN || m->lift_speed_sps > LIFT_SPEED_MAX) {
         return false;

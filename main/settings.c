@@ -26,8 +26,8 @@
 #define SETTINGS_COMP_KEY  "comp"
 #define SETTINGS_MAGIC     0x54554E45U   /* 'TUNE' */
 #define COMP_SETTINGS_MAGIC 0x434F4D50U  /* 'COMP' */
-/* v6：新增物料盘黑胶带视觉分度参数，旧标定作废。 */
-#define COMP_SETTINGS_VERSION 6
+/* v10：新增夹爪闭爪零位（角度下限），旧标定作废。 */
+#define COMP_SETTINGS_VERSION 10
 /* v2：速度/加速度单位从整步改为 1/16 微步，旧值必须丢弃后按新默认重来 */
 #define SETTINGS_VERSION   2
 #define SETTINGS_DEBOUNCE_US (2 * 1000 * 1000)
@@ -48,7 +48,7 @@ typedef struct {
     float lift_sps;
     uint8_t black_high;
     uint8_t reverse;
-    uint8_t proto;
+    uint8_t proto;          /* 已废弃：保留字段以兼容旧布局，固定为 0 */
     uint8_t center[3];      /* CH0 / CH4 / CH8 */
     uint8_t reserved[9];
 } settings_blob_t;
@@ -88,7 +88,7 @@ static bool save_blob(void)
     blob.reverse = p.reverse ? 1 : 0;
     blob.accel = stepper_get_accel();
     chassis_get_speeds(&blob.chassis_sps, &blob.lift_sps);
-    blob.proto = lu9685_get_protocol();
+    blob.proto = 0;
     blob.center[0] = lu9685_get_center(LU9685_CH_BASE);
     blob.center[1] = lu9685_get_center(LU9685_CH_TRAY);
     blob.center[2] = lu9685_get_center(LU9685_CH_GRIPPER);
@@ -162,9 +162,6 @@ static void apply_blob(const settings_blob_t *blob)
     stepper_set_accel(blob->accel);
     chassis_set_speeds(blob->chassis_sps, blob->lift_sps);
 
-    if (blob->proto <= LU9685_PROTO_PULSE_HI) {
-        lu9685_set_protocol(blob->proto);
-    }
     if (blob->center[0] <= 180) {
         lu9685_set_center(LU9685_CH_BASE, blob->center[0]);
     }

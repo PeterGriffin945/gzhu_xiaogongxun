@@ -12,14 +12,8 @@
 extern "C" {
 #endif
 
-typedef enum {
-    LU9685_PROTO_ANGLE = 0,
-    LU9685_PROTO_PULSE_LO = 1,
-    LU9685_PROTO_PULSE_HI = 2,
-} lu9685_proto_t;
-
 /* 舵机控制模式：位置舵机（MG996 类）写一次角度即到位保持；
-   连续旋转舵机（物料盘）才使用定时点动。 */
+   连续旋转舵机（当前 CH0/CH4/CH8）使用定时点动。 */
 typedef enum {
     LU9685_MODE_POSITION = 0,
     LU9685_MODE_CONTINUOUS = 1,
@@ -45,8 +39,6 @@ esp_err_t lu9685_init(void);
 bool lu9685_available(void);
 bool lu9685_pulse_ready(void);
 uint8_t lu9685_address(void);
-esp_err_t lu9685_set_protocol(uint8_t mode);
-uint8_t lu9685_get_protocol(void);
 esp_err_t lu9685_set_angle(uint8_t channel, uint8_t angle);
 uint8_t lu9685_get_angle(uint8_t channel);
 esp_err_t lu9685_set_center(uint8_t channel, uint8_t angle);

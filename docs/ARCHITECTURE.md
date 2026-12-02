@@ -32,7 +32,7 @@ main/
 │  ├── stepper.c/.h       # 5 轴 DDS 脉冲、S 形加减速、开环定步/位置
 │  ├── i2c_bus.c/.h       # I2C + TCA9548A 复位/选通/总线锁
 │  ├── ads1115.c/.h       # 双 ADS1115 乒乓采样任务
-│  ├── lu9685.c/.h        # 舵机三协议；位置舵机角度/软限位/步进；连续舵机点动
+│  ├── lu9685.c/.h        # 单字节角度协议；连续舵机定时点动 + 停止保护
 │  └── mecanum.c/.h       # O 型麦轮逆运动学与步频换算
 │
 ├─ 控制层
@@ -98,10 +98,9 @@ K230 ──► 检测帧 ──► competition 状态机 ──► manipulator/t
   **“逢横线即停”**：循迹途中一旦触发横线立即停车进入 `DEBUG_PAUSE`，
   由 Web 人工完成抓取，点“恢复循迹”后自动定步跨线并继续。
 - **升降**：开环定步（ISR 计步），带 `[0, z_max]` 软限位；点动/定步互斥。
-- **舵机**：CH0 底座、CH4 物料盘为连续舵机，用 **定时点动** 控制——
-  CH0 按标定的 `bspeed/bsweep` 把角度差换算成毫秒数，到点自动回中位停止，
-  逻辑行程 0~360°，单次最长 10s；CH4 只做盘位分度/点动。
-  CH8 夹爪是位置舵机，写角度即保持，软限位取标定的开/合角度区间。
+- **舵机**：CH0 底座、CH8 夹爪是 **MG996R 180° 位置舵机**，写绝对角度
+  （0~180°）即到位并保持；LU9685 内部输出 50Hz、0.5~2.5ms 的 PWM。
+  CH4 物料盘是连续舵机，用定时点动做盘位分度/视觉分度。
 - **急停**：`safety` 模块锁存急停，立即清空步进脉冲、停底盘/升降、取消舵机
   定时并中止比赛；锁存期间运动接口 423，解除后恢复手动控制。
 
@@ -168,7 +167,7 @@ TRAVEL ──横线──► DEBUG_PAUSE
 ### 7.1 HTTP（全部 GET，局域网调试用）
 
 `/api/status`、`/api/move`、`/api/mode`、`/api/en`、`/api/lift`、`/api/servo`、
-`/api/line`、`/thresh`、`/speed`、`/servo_proto`、`/servo_pulse`、`/servo_center`、
+`/api/line`、`/thresh`、`/speed`、`/servo_pulse`、`/servo_center`、
 `/api/competition`、`/api/competition/cmd`、`/api/competition/config`、
 `/settings`、`/api/stop`。
 
