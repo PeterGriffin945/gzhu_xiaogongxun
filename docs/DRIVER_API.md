@@ -67,9 +67,9 @@
 
 | 用途 | LU9685 通道 | 备注 |
 |---|---|---|
-| 底座旋转 20kg | CH0 | 位置舵机 |
-| 物料盘 SG90 | CH4 | 也可 360° 点动 |
-| 夹爪 20kg | CH8 | 位置舵机 |
+| 底座旋转 | CH0 | MG996R **180° 位置舵机**，绝对角度 0~180 |
+| 物料盘 | CH4 | MG90S 连续舵机，定时分度 120°（保持不变） |
+| 夹爪 | CH8 | MG996R **180° 位置舵机**，绝对角度 0~180 |
 
 ### 1.4 机械参数（`app_config.h`，必须按实车改）
 
@@ -954,7 +954,7 @@ LU9685 离线时 `/api/servo` 返回 400；自动比赛运行中，手动执行�
 | `/api/mode` | `m=0\|1` | 0 手动 / 1 循迹 |
 | `/api/en` | `chassis=0\|1` `lift=0\|1` | 1 = 锁轴 |
 | `/api/lift` | `v` | 只取符号，速度取 `lift_speed` |
-| `/api/servo` | `ch` `a` | 位置舵机：CH0 逻辑 0~360°、CH8 0~180°（受标定限位）；CH4 连续舵机拒绝 |
+| `/api/servo` | `ch` `a` | 位置舵机：CH0/CH8 绝对角度 0~180°（受标定限位）；CH4 连续舵机拒绝 |
 | `/thresh` | `th`（或 `v`） | 阈值 0.0~5.0 V |
 | `/api/line` | `th` `inv` `rev` `kp` `ki` `kd` `om` `accel`（`base` 兼容） | 循迹参数 |
 | `/speed`（别名 `/api/speed`） | `chassis` `lift` | 底盘 800~4800、升降 1600~10000 微步/秒 |
@@ -1034,7 +1034,7 @@ LU9685 离线时 `/api/servo` 返回 400；自动比赛运行中，手动执行�
             "cx":0,"cy":0,"area":0,"conf":0,"age":-1},
   "aim":{"dx":0,"dy":0,"mmx":0.0,"mmy":0.0,"dist":0.0,"aligned":0,"tol":8},
   "cfg":{"zpick":96000,"ztray":40000,"zplace":96000,"zmax":160000,
-         "bstow":90,"bpick":0,"btray":180,"bplace":0,"gopen":60,"gclose":120,
+         "bstow":90,"bpick":0,"btray":180,"bplace":0,"gopen":30,"gclose":80,
          "gopenms":500,"gclosems":700,
          "bms":450,"gms":300,"bspeed":60,"bsweep":2400,"lsps":6400.0,
          "mcx":320,"mcy":240,"rcx":320,"rcy":240,
@@ -1081,7 +1081,7 @@ LU9685 离线时 `/api/servo` 返回 400；自动比赛运行中，手动执行�
 | `aim.tol` | 当前像素容差 |
 | `cfg.senter/sstep/sexit` | 物料区盲走距离 mm：横线→首料、物料间距、抓完 3 个回线（可为负） |
 | `cfg.tenter/tstep` | 靶环区盲走距离 mm：横线→首环、靶环间距 |
-| `cfg.gopenms/gclosems` | CH8 连续夹爪开/合通电时间 ms |
+| `cfg.gopenms/gclosems` | 旧连续夹爪字段，保留兼容但**已不生效**（CH8 现为位置舵机） |
 | `cfg.*` | 其他标定值，字段名与 `/api/competition/config` 一致 |
 
 ### 4.15 `settings.h` —— 调参参数持久化

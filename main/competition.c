@@ -96,8 +96,8 @@ static void default_config(competition_config_t *config)
             .base_pick = 0,
             .base_tray = 180,
             .base_place = 0,
-            .gripper_open = 60,          /* 连续舵机：张开方向速度角 */
-            .gripper_closed = 120,       /* 夹紧方向速度角 */
+            .gripper_open = 30,          /* MG996R 180° 位置舵机：张开角 */
+            .gripper_closed = 80,        /* 夹紧角 */
             .gripper_open_ms = 500,
             .gripper_close_ms = 700,     /* 顶到限位后再多夹一会儿 */
             .base_speed_angle = ARM_BASE_SPEED_ANGLE_DEFAULT,

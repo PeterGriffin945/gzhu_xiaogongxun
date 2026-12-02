@@ -168,7 +168,7 @@ static esp_err_t status_handler(httpd_req_t *req)
         "\"cs\":%.0f,\"lsp\":%.0f,"
         "\"v\":[%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f],"
         "\"b\":[%d,%d,%d,%d,%d,%d,%d,%d],"
-        "\"srv\":[%.0f,%d,%d],\"srv_ok\":%d,\"proto\":%d,\"ctr\":[%d,%d,%d],"
+        "\"srv\":[%.0f,%d,%.0f],\"srv_ok\":%d,\"proto\":%d,\"ctr\":[%d,%d,%d],"
         "\"lift\":%.0f,\"err\":%.2f,\"ls\":%d,\"zpos\":%" PRId32 ",\"zmove\":%d,"
         "\"ws\":[%" PRId32 ",%" PRId32 ",%" PRId32 ",%" PRId32 "],"
         "\"seq\":%" PRIu32 ",\"estop\":%d,\"wifi\":%d,\"ip\":\"%s\"}",
@@ -180,7 +180,7 @@ static esp_err_t status_handler(httpd_req_t *req)
         v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7],
         black[0], black[1], black[2], black[3], black[4], black[5], black[6], black[7],
         (double)lu9685_get_pos_deg(LU9685_CH_BASE), lu9685_get_angle(LU9685_CH_TRAY),
-        lu9685_get_angle(LU9685_CH_GRIPPER), lu9685_available() ? 1 : 0,
+        (double)lu9685_get_pos_deg(LU9685_CH_GRIPPER), lu9685_available() ? 1 : 0,
         (int)lu9685_get_protocol(), lu9685_get_center(LU9685_CH_BASE),
         lu9685_get_center(LU9685_CH_TRAY), lu9685_get_center(LU9685_CH_GRIPPER),
         st.lift_sps, st.line_error, st.line_seen ? 1 : 0,
@@ -274,36 +274,18 @@ static esp_err_t servo_handler(httpd_req_t *req)
     if (!lu9685_available()) {
         return send_err(req, "{\"ok\":0,\"msg\":\"LU9685 offline\"}");
     }
+    /* 位置舵机（CH0 底座 / CH8 夹爪 MG996R）：直接写绝对角度 0~180；
+       连续舵机（CH4 物料盘）不允许写角度，走盘位/点动命令。 */
     esp_err_t err;
-    if (ch == LU9685_CH_BASE) {
-        /* CH0 底座：连续舵机定时点动。a 为逻辑目标角 0~360，
-           时长 = |a - 当前| × ms_per_180 / 180，到点自动回中位停止。 */
-        if (a < 0) {
-            a = 0;
-        } else if (a > 360) {
-            a = 360;
-        }
-        competition_config_t cfg = { 0 };
-        competition_get_config(&cfg);
-        uint8_t speed = cfg.manipulator.base_speed_angle;
-        uint32_t sweep = cfg.manipulator.base_sweep_ms;
-        if (speed < 10 || speed > 170) {
-            speed = ARM_BASE_SPEED_ANGLE_DEFAULT;
-        }
-        if (sweep < 200 || sweep > 60000U) {
-            sweep = ARM_BASE_SWEEP_MS_DEFAULT;
-        }
-        err = lu9685_move_timed((uint8_t)ch, (uint16_t)a, speed, sweep, -1, NULL);
-    } else if (lu9685_get_mode((uint8_t)ch) == LU9685_MODE_CONTINUOUS) {
-        /* 连续舵机不能直接写角度，否则会一直转；请用 /servo_pulse 或盘位命令 */
-        return send_err(req, "{\"ok\":0,\"msg\":\"continuous servo: use pulse/tray commands\"}");
-    } else {
+    if (lu9685_get_mode((uint8_t)ch) == LU9685_MODE_POSITION) {
         if (a < 0) {
             a = 0;
         } else if (a > 180) {
             a = 180;
         }
         err = lu9685_set_angle((uint8_t)ch, (uint8_t)a);
+    } else {
+        return send_err(req, "{\"ok\":0,\"msg\":\"continuous servo: use pulse/tray commands\"}");
     }
     return (err == ESP_OK) ? send_ok(req) : send_err(req, "{\"ok\":0,\"msg\":\"servo write failed or out of limits\"}");
 }

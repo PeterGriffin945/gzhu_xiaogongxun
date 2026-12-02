@@ -225,10 +225,14 @@ esp_err_t lu9685_init(void)
     s_max_deg[LU9685_CH_BASE] = 180.0f;
     s_pos_deg[LU9685_CH_BASE] = 90.0f;
     s_target[LU9685_CH_BASE] = 90;
-    /* CH8 夹爪：旧 MG996 连续旋转舵机，用速度角 + 通电时间开合 */
-    s_mode[LU9685_CH_GRIPPER] = LU9685_MODE_CONTINUOUS;
-    s_travel_deg[LU9685_CH_GRIPPER] = SERVO_GRIPPER_TRAVEL_DEG;
-    /* CH4 物料盘：MG90S 连续旋转 + 定时分度（3 槽，每格 120°） */
+    /* CH8 夹爪：也已换成 MG996R 180° 位置舵机，写绝对角度 0~180 */
+    s_mode[LU9685_CH_GRIPPER] = LU9685_MODE_POSITION;
+    s_travel_deg[LU9685_CH_GRIPPER] = 180.0f;
+    s_min_deg[LU9685_CH_GRIPPER] = 0.0f;
+    s_max_deg[LU9685_CH_GRIPPER] = 180.0f;
+    s_pos_deg[LU9685_CH_GRIPPER] = 90.0f;
+    s_target[LU9685_CH_GRIPPER] = 90;
+    /* CH4 物料盘：MG90S 连续旋转 + 定时分度（3 槽，每格 120°），保持不变 */
     s_mode[LU9685_CH_TRAY] = LU9685_MODE_CONTINUOUS;
 
     BaseType_t ret = xTaskCreatePinnedToCore(lu9685_pulse_task, "srv_pulse", 4096, NULL, 3, NULL, 1);

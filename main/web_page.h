@@ -235,17 +235,17 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
     </div>
 
     <div class="srv">
-      <div class="top"><span>夹爪 CH8 · 连续舵机（开合时间在标定里设）</span><b id="a8">90°</b></div>
+      <div class="top"><span>夹爪 CH8 · MG996R 180° 位置舵机</span><b id="a8">90°</b></div>
       <div class="srow">
-        <button data-rng="s8" data-d="-1" disabled>−1°</button>
-        <input type="range" id="s8" min="0" max="180" step="1" value="90" disabled>
-        <button data-rng="s8" data-d="1" disabled>+1°</button>
-        <button class="stop" data-rng="s8" data-mid="1" disabled>中位</button>
+        <button data-rng="s8" data-d="-1">−1°</button>
+        <input type="range" id="s8" min="0" max="180" step="1" value="90">
+        <button data-rng="s8" data-d="1">+1°</button>
+        <button class="stop" data-rng="s8" data-mid="1">中位</button>
       </div>
     </div>
 
     <div class="srv">
-      <div class="top"><span>位置舵机步进（仅 CH0 底座）</span><b id="stepInfo">15°</b></div>
+      <div class="top"><span>位置舵机步进（CH0 底座 / CH8 夹爪）</span><b id="stepInfo">15°</b></div>
       <div class="row"><label>步进角（°）</label>
         <input id="stepDeg" type="number" min="1" max="90" step="1" value="15"
                style="width:90px;padding:6px;border-radius:8px;border:1px solid #273a4c;background:#17222e;color:#e6edf3">
@@ -253,6 +253,8 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
       <div class="btnrow">
         <button id="baseStepMinus">CH0 −步进</button>
         <button id="baseStepPlus">CH0 +步进</button>
+        <button id="gripStepMinus">CH8 −步进</button>
+        <button id="gripStepPlus">CH8 +步进</button>
       </div>
     </div>
 
@@ -279,8 +281,8 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
       滑块拖动时 30ms 节流实时下发；鼠标悬停滑块滚动滚轮可按 1° 微调。<br>
       <b>CH0 底座</b>：MG996R <b>180° 位置舵机</b>，滑块直接写绝对角度 0~180°，
       用“位置舵机步进”可按 1~90° 微调。<br>
-      <b>CH8 夹爪</b>：连续旋转舵机，张开/夹紧的<b>速度角与通电时间</b>在比赛卡片标定区设置
-      （gopen / gclose / gopenms / gclosems），到点自动回中位停止。<br>
+      <b>CH8 夹爪</b>：MG996R <b>180° 位置舵机</b>，滑块/步进直接写绝对角度；
+      张开角与夹紧角在比赛卡片标定区示教（gopen / gclose）。<br>
       <b>CH4 物料盘</b>：连续旋转舵机，3 槽每格 120°，用 slot 按钮分度；
       速度角与每格时间在标定区设置（tspeed / tms）。
     </div>
@@ -340,10 +342,8 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
         <label class="field">底座地面抓取角<input type="number" data-cfg="bpick"></label>
         <label class="field">底座盘位角<input type="number" data-cfg="btray"></label>
         <label class="field">底座靶环角<input type="number" data-cfg="bplace"></label>
-        <label class="field">夹爪张开速度角<input type="number" data-cfg="gopen"></label>
-        <label class="field">夹爪夹紧速度角<input type="number" data-cfg="gclose"></label>
-        <label class="field">张开通电 ms<input type="number" data-cfg="gopenms"></label>
-        <label class="field">夹紧通电 ms<input type="number" data-cfg="gclosems"></label>
+        <label class="field">夹爪张开角度<input type="number" data-cfg="gopen"></label>
+        <label class="field">夹爪夹紧角度<input type="number" data-cfg="gclose"></label>
         <label class="field">底座稳定 ms<input type="number" data-cfg="bms"></label>
         <label class="field">夹爪稳定 ms<input type="number" data-cfg="gms"></label>
         <label class="field">Z 定步速度<input type="number" data-cfg="lsps"></label>
@@ -602,8 +602,7 @@ function stepServo(ch, sign) {
   const step = Math.max(1, Math.min(90, Math.round(+$("stepDeg").value || 15)));
   $("stepInfo").textContent = step + "°";
   const cur = S.status ? (ch === 0 ? S.status.srv[0] : S.status.srv[2]) : 90;
-  const max = ch === 0 ? 360 : 180;
-  const target = Math.max(0, Math.min(max, Math.round(cur) + sign * step));
+  const target = Math.max(0, Math.min(180, Math.round(cur) + sign * step));
   servoSet(ch, target, true);
   syncServoUI(ch, target);
 }
@@ -613,6 +612,8 @@ $("stepDeg").oninput = () => {
 };
 $("baseStepMinus").onclick = () => stepServo(0, -1);
 $("baseStepPlus").onclick = () => stepServo(0, 1);
+$("gripStepMinus").onclick = () => stepServo(8, -1);
+$("gripStepPlus").onclick = () => stepServo(8, 1);
 
 /* ---- 急停 / 解除 ---- */
 $("estopBtn").onclick = () => {

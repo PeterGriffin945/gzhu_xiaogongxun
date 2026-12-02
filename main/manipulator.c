@@ -64,9 +64,14 @@ void manipulator_configure(const manipulator_config_t *config)
     }
     s_config = *config;
 
-    /* CH0 已换成 MG996R 180° 位置舵机：限制在 0~180° 绝对角度。
-       CH8 是连续舵机，不再设置角度软限位（开合方向/时间由 gripper_* 标定）。 */
+    /* CH0 底座、CH8 夹爪都已换成 MG996R 180° 位置舵机。
+       底座限制 0~180°；夹爪软限位取标定的开/合角度区间，避免顶死。 */
     lu9685_set_limits_deg(LU9685_CH_BASE, 0.0f, 180.0f);
+    float grip_lo = (s_config.gripper_open < s_config.gripper_closed)
+                        ? (float)s_config.gripper_open : (float)s_config.gripper_closed;
+    float grip_hi = (s_config.gripper_open > s_config.gripper_closed)
+                        ? (float)s_config.gripper_open : (float)s_config.gripper_closed;
+    lu9685_set_limits_deg(LU9685_CH_GRIPPER, grip_lo, grip_hi);
 }
 
 esp_err_t manipulator_start(manipulator_operation_t operation)
@@ -98,15 +103,13 @@ esp_err_t manipulator_start(manipulator_operation_t operation)
     return ESP_OK;
 }
 
-/* CH8 夹爪是连续旋转舵机：按“速度角 + 通电时间”开合，到点自动回中位停止。 */
-static esp_err_t start_gripper(uint8_t speed_angle, uint16_t duration_ms,
-                               uint16_t settle_ms)
+/* CH8 夹爪：MG996R 180° 位置舵机，直接写绝对角度并等待稳定。 */
+static esp_err_t start_gripper(uint16_t angle, uint16_t settle_ms)
 {
-    esp_err_t err = lu9685_pulse_start(LU9685_CH_GRIPPER, speed_angle,
-                                       duration_ms, -1);
+    esp_err_t err = lu9685_move_deg(LU9685_CH_GRIPPER, (float)angle);
     if (err == ESP_OK) {
         s_wait_servo = true;
-        s_wait_until_ms = now_ms() + duration_ms + settle_ms;
+        s_wait_until_ms = now_ms() + settle_ms;
     }
     return err;
 }
@@ -139,11 +142,9 @@ static esp_err_t start_action(manipulator_action_t action)
         case ACTION_BASE_PLACE:
             return start_base(s_config.base_place, s_config.base_settle_ms);
         case ACTION_GRIPPER_OPEN:
-            return start_gripper(s_config.gripper_open, s_config.gripper_open_ms,
-                                 s_config.gripper_settle_ms);
+            return start_gripper(s_config.gripper_open, s_config.gripper_settle_ms);
         case ACTION_GRIPPER_CLOSED:
-            return start_gripper(s_config.gripper_closed, s_config.gripper_close_ms,
-                                 s_config.gripper_settle_ms);
+            return start_gripper(s_config.gripper_closed, s_config.gripper_settle_ms);
         case ACTION_Z_TRANSPORT:
             s_z_target = s_config.z_transport;
             break;
