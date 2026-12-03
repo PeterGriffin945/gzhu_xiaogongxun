@@ -76,6 +76,38 @@ padding:6px 8px;font-family:inherit;font-size:12px;outline:none;max-width:62%}
 .slider .top b{color:var(--acc);font-weight:600;font-variant-numeric:tabular-nums}
 .hint{font-size:11px;color:#5c6f84;line-height:1.6;margin-top:8px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.cgroup{margin:12px 0 0;padding-top:10px;border-top:1px dashed #1b2836}
+.cgroup .ctitle{display:flex;justify-content:space-between;align-items:center;gap:8px;
+font-size:12px;color:#b7c6d6;margin-bottom:4px;font-weight:600}
+.crow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:5px 4px;
+border-bottom:1px dashed rgba(30,44,58,.7);font-size:12px}
+.crow .clbl{flex:1 1 110px;color:#b7c6d6}
+.crow .cval{min-width:72px;text-align:right;color:var(--acc);font-weight:600;
+font-variant-numeric:tabular-nums}
+.crow input{width:76px;padding:5px 6px;border-radius:8px;border:1px solid #273a4c;
+background:#17222e;color:var(--fg);font-size:12px}
+.crow button{padding:5px 8px;border-radius:8px;font-size:12px}
+.crow.active{background:rgba(56,189,248,.10);box-shadow:inset 0 0 0 1px rgba(56,189,248,.55);
+border-radius:8px}
+.prow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:4px 2px;
+border-bottom:1px dashed rgba(30,44,58,.7);font-size:11px}
+.prow .pl{flex:1 1 150px;color:#b7c6d6}
+.prow .pv{color:var(--acc);font-variant-numeric:tabular-nums}
+.prow button{padding:3px 7px;border-radius:7px;font-size:11px}
+.cwiz{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.cwiz button{flex:1;min-width:96px}
+.flow{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin:8px 0}
+.flow .node{background:#0c2a3a;border:1px solid #1d5675;border-radius:999px;
+padding:5px 10px;font-size:11px;color:#9fdcff;white-space:nowrap}
+.flow .arw{color:#4b6076;font-size:11px}
+.steps{position:relative;margin:10px 0 0 4px;padding-left:20px}
+.steps::before{content:"";position:absolute;left:8px;top:10px;bottom:10px;
+width:2px;background:#1e2c3a}
+.step{position:relative;margin:0 0 12px}
+.step::before{content:"";position:absolute;left:-17px;top:7px;width:10px;height:10px;
+border-radius:50%;background:#0c2a3a;border:2px solid #1d5675}
+.step .stitle{font-size:12px;color:#b7c6d6;font-weight:600;margin-bottom:4px}
+.step .stitle b{color:var(--acc);margin-right:5px}
 .badge{font-size:10px;padding:2px 7px;border-radius:20px;background:#1a2836;color:#8b9bb0}
 .badge.ok{background:rgba(34,197,94,.15);color:#5ee08a}
 .badge.bad{background:rgba(239,68,68,.15);color:#fca5a5}
@@ -115,7 +147,7 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
 </header>
 <main>
 
-  <section class="card">
+  <section class="card" style="order:1">
     <h2>循迹探头 &amp; PID 调参 <span id="seq">seq -</span></h2>
     <div class="sensors" id="sensors"></div>
     <div class="row"><label>判定阈值</label><b class="mono" id="thv">4.00 V</b></div>
@@ -233,148 +265,382 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
         <button id="s8Go" class="primary" style="flex:1 1 100%">✔ 确认运动到该角度（慢速）</button>
       </div>
       <div class="btnrow" style="margin-top:8px">
-        <button id="gripZero" class="ghost" style="flex:1 1 100%">📌 把当前角度设为闭爪零位（下限）</button>
-      </div>
-      <div class="btnrow" style="margin-top:6px">
-        <button id="gripTeachOpen" class="ghost">📌 记录为张开角度</button>
-        <button id="gripTeachClose" class="ghost">📌 记录为夹紧角度</button>
-      </div>
-      <div class="btnrow" style="margin-top:8px">
         <button id="gripOpenRun" class="primary">◀ 张开（标定角）</button>
         <button id="gripCloseRun" class="primary">▶ 夹紧（标定角）</button>
-      </div>
-      <div class="btnrow" style="margin-top:6px">
-        <button id="gripReset" class="stop" style="flex:1 1 100%">恢复默认夹爪标定并转到张开角（120/60/0）</button>
-      </div>
-      <div class="statusline" id="gripDir" style="margin-top:6px;color:var(--dim)">
-        闭合方向：-- · 零位下限 --°
-      </div>
-    </div>
-
-    <div class="srv">
-      <div class="top"><span>固定物料盘 3 槽 · 底座角度</span><b id="trayAnglesInfo">96 / 140 / 180°</b></div>
-      <div class="row"><label>槽0 底座角</label>
-        <input type="number" id="tray0" data-cfg="tray0" min="0" max="180" step="1" value="96"
-               style="width:84px;padding:6px;border-radius:8px;border:1px solid #273a4c;background:#17222e;color:#e6edf3">
-      </div>
-      <div class="row"><label>槽1 底座角</label>
-        <input type="number" id="tray1" data-cfg="tray1" min="0" max="180" step="1" value="140"
-               style="width:84px;padding:6px;border-radius:8px;border:1px solid #273a4c;background:#17222e;color:#e6edf3">
-      </div>
-      <div class="row"><label>槽2 底座角</label>
-        <input type="number" id="tray2" data-cfg="tray2" min="0" max="180" step="1" value="180"
-               style="width:84px;padding:6px;border-radius:8px;border:1px solid #273a4c;background:#17222e;color:#e6edf3">
-      </div>
-      <div class="btnrow" style="margin-top:8px">
-        <button id="trayGo0" class="primary">转到槽0</button>
-        <button id="trayGo1" class="primary">转到槽1</button>
-        <button id="trayGo2" class="primary">转到槽2</button>
-      </div>
-      <div class="btnrow" style="margin-top:8px">
-        <button id="trayAnglesSave" class="primary" style="flex:1 1 100%">💾 保存物料盘槽位角度</button>
       </div>
     </div>
 
     <div class="hint">
-      <b>CH0 底座</b>：自动流程的 bstow/bpick/bplace 仍是绝对角度；
-      固定物料盘的 3 个槽位使用上面的 tray0/1/2。<br>
-      <b>CH8 夹爪</b>：gopen/gclose 为张开/夹紧角度，方向反了就对调。<br>
-      <b>慢速缓动</b>：底座每 30ms 转 1°（约 33°/s），夹爪保持快速响应；滑块和确认按钮不会让车猛晃。
+      <b>CH0 底座 / CH8 夹爪</b>：滑块只设定目标，点“确认运动”后按绝对角度转动。<br>
+      记录张开/夹紧、闭爪零位、物料盘角度，都在下面的“标定流程”里完成。<br>
+      <b>慢速缓动</b>：底座每 30ms 转 1°（约 33°/s），夹爪保持快速响应。
     </div>
   </section>
 
-  <section class="card">
-    <h2>比赛自动流程 <span id="compState" class="badge">MANUAL</span></h2>
+  <section class="card" style="order:-4">
+    <h2>取料装盘 <span id="compState" class="badge">MANUAL</span></h2>
     <div class="statusline" id="compInfo">等待状态…</div>
+    <div class="statusline" id="compMsg" style="margin-top:2px;color:var(--warn)"></div>
+    <div class="pausebanner" id="compPauseBanner">站点触发：等待人工抓取...</div>
     <div class="btnrow" style="margin:8px 0">
-      <button id="modeComp" class="primary active">比赛模式（全自动）</button>
-      <button id="modeDebug" class="primary">调试模式（人工）</button>
+      <button id="applyCalib" class="primary" style="flex:1 1 100%">⚡ 一键应用标定（确认 + 设零点，不启动）</button>
     </div>
-    <div class="statusline" id="odomInfo" style="margin-top:4px">里程：X 0 mm / Y 0 mm</div>
-    <div class="btnrow" style="margin-top:6px">
-      <button id="odomReset" class="ghost">里程清零（横线处）</button>
-      <button id="debugVision" disabled>🔍 开启 K230 识别</button>
+    <div class="btnrow" style="margin:8px 0">
+      <button id="pickOnce" class="primary" style="flex:1 1 100%">⚡ 一键抓取（单个物料：视觉对位 + 抓取）</button>
     </div>
-    <div class="pausebanner" id="compPauseBanner">站点触发：等待人工抓取...（抓取中）</div>
     <div class="btnrow" style="margin:10px 0">
-      <button id="compStart" class="primary">▶ 启动三取三放</button>
+      <button id="compStart" class="primary">▶ 启动取料装盘（3 个）</button>
       <button id="compAbort" class="stop">■ 全局中止</button>
-      <button id="compExecute" class="primary" style="flex:1 1 100%;padding:14px;font-size:15px" disabled>▶ 执行抓取</button>
-      <button id="compResume" class="primary" style="flex:1 1 100%;padding:12px;font-size:14px" disabled>跳过本站 / 恢复循迹</button>
     </div>
-    <div class="row" style="margin:8px 0">
-      <label>示教步骤</label>
-      <select id="teachStep">
-        <option value="bstow">底座运输角</option>
-        <option value="bpick">底座地面抓取角</option>
-        <option value="bplace">底座靶环角</option>
-        <option value="gopen">夹爪张开角</option>
-        <option value="gclose">夹爪夹紧角</option>
-        <option value="zpick">地面抓取 Z</option>
-        <option value="ztray">盘内取放 Z</option>
-        <option value="zplace">靶环放置 Z</option>
-      </select>
+    <div class="statusline" style="color:var(--dim)">
+      一键抓取只在 SOURCE_ALIGN 阶段驱动底盘；若状态一直停在 SOURCE_IDENTIFY，
+      说明 K230 没识别到物料，先看 K230 屏幕的 raw/pass 色块数。
     </div>
-    <div class="btnrow">
-      <button id="teachSave" class="primary" style="flex:1 1 100%;padding:12px">📌 保存当前姿态到该步骤（含 Flash）</button>
+    <div class="flow">
+      <span class="node">收臂</span><span class="arw">→</span>
+      <span class="node">循迹/盲走</span><span class="arw">→</span>
+      <span class="node">0°</span><span class="arw">→</span>
+      <span class="node">视觉</span><span class="arw">→</span>
+      <span class="node">工位下</span><span class="arw">→</span>
+      <span class="node">张开</span><span class="arw">→</span>
+      <span class="node">夹紧</span><span class="arw">→</span>
+      <span class="node">工位上</span><span class="arw">→</span>
+      <span class="node">盘 n</span><span class="arw">→</span>
+      <span class="node">工位中</span><span class="arw">→</span>
+      <span class="node">松开</span><span class="arw">→</span>
+      <span class="node">工位上</span><span class="arw">→</span>
+      <span class="node">90°</span><span class="arw">→</span>
+      <span class="node">下一料</span>
     </div>
-    <div class="statusline" id="teachMsg" style="margin-top:6px;color:var(--ok)"></div>
-    <div class="btnrow">
-      <button id="zZero">设当前 Z 为运输零点</button>
-    </div>
-    <div class="btnrow" style="margin-top:6px">
-      <button id="zSetMin" class="ghost">把当前设为升降最低点</button>
-      <button id="zSetMax" class="ghost">把当前设为升降最高点</button>
-    </div>
-    <div class="btnrow" style="margin-top:6px">
-      <button id="zReset" class="stop" style="flex:1 1 100%">恢复默认 Z 标定（限位 + 动作高度）</button>
-    </div>
-    <div class="statusline" id="zLimInfo" style="margin-top:4px;color:var(--dim)">升降限位：--</div>
     <div class="statusline" id="aimInfo" style="margin-top:8px;font-size:14px;color:var(--dim)">物料：未检测到</div>
     <div class="statusline" id="visionInfo" style="margin-top:6px">K230 等待状态…</div>
-    <details>
-      <summary>动作、视觉、分度与横线标定（默认值必须实测）</summary>
+    <div class="btnrow" style="margin-top:8px">
+      <button id="compExecute" class="primary" style="flex:1 1 100%;padding:12px" disabled>▶ 执行抓取</button>
+      <button id="compResume" class="primary" style="flex:1 1 100%;padding:10px" disabled>跳过本站 / 恢复循迹</button>
+    </div>
+    <details style="margin-top:10px">
+      <summary>人工调试（模式 / 里程 / K230 识别）</summary>
+      <div class="btnrow" style="margin:8px 0">
+        <button id="modeComp" class="primary active">全自动</button>
+        <button id="modeDebug" class="primary">人工调试</button>
+      </div>
+      <div class="statusline" id="odomInfo" style="margin-top:4px">里程：X 0 mm / Y 0 mm</div>
+      <div class="btnrow" style="margin-top:6px">
+        <button id="odomReset" class="ghost">里程清零（横线处）</button>
+        <button id="debugVision" disabled>🔍 开启 K230 识别</button>
+      </div>
+    </details>
+  </section>
+
+  <section class="card" id="calibCard" style="order:-3">
+    <h2>标定流程 <span id="calibPhase">逐项标定</span></h2>
+    <div class="statusline" id="calibMsg" style="color:var(--acc)">
+      Z 行填步数后点 ▲上升 / ▼下降（回车 = 上升，负数回车 = 下降）；
+      舵机行填目标角度后回车或点“确认执行”。到位后点“确定保存”，
+      标完点最下方“保存全部标定”。
+    </div>
+    <div class="hint" style="margin-top:0">
+      按 1~14 的顺序走：填目标 → 回车或点“确认执行” → 到位 → 点“确定保存”。
+      标有“（点动）”的“升回工位上”只移动，不需要保存。
+    </div>
+
+    <div class="steps">
+      <div class="step">
+        <div class="stitle"><b>1</b>上电 · 底座 90° · 升到最高点（工位上）</div>
+        <div class="crow" data-row="ztrans">
+          <span class="clbl">工位上 Z</span>
+          <b class="cval" data-cv="ztrans">--</b>
+          <input type="number" step="50" min="1" data-jog="ztrans" placeholder="步数" value="500">
+          <button class="primary" data-act="up" data-p="ztrans">▲ 上升</button>
+          <button class="primary" data-act="down" data-p="ztrans">▼ 下降</button>
+          <button class="ghost" data-act="save" data-p="ztrans">确定保存</button>
+        </div>
+        <div class="btnrow" style="margin-top:4px">
+          <button id="zZero" class="primary">把当前设为工位上 / 零点</button>
+          <button id="zSetMax" class="ghost">设为最高点</button>
+        </div>
+        <div class="statusline" id="zLimInfo" style="color:var(--dim);margin-top:4px">升降限位：--</div>
+      </div>
+
+      <div class="step">
+        <div class="stitle"><b>2</b>底座转到 0°（赛道取料位）</div>
+        <div class="crow" data-row="bpick">
+          <span class="clbl">赛道取料位角度</span>
+          <b class="cval" data-cv="bpick">--</b>
+          <input type="number" step="1" data-angle="bpick" placeholder="目标角度">
+          <button class="primary" data-act="exec" data-p="bpick">确认执行</button>
+          <button class="ghost" data-act="save" data-p="bpick">确定保存</button>
+        </div>
+      </div>
+
+      <div class="step">
+        <div class="stitle"><b>3</b>下降到工位下（刚好夹料）</div>
+        <div class="crow" data-row="zpick">
+          <span class="clbl">工位下 Z</span>
+          <b class="cval" data-cv="zpick">--</b>
+          <input type="number" step="50" min="1" data-jog="zpick" placeholder="步数" value="500">
+          <button class="primary" data-act="up" data-p="zpick">▲ 上升</button>
+          <button class="primary" data-act="down" data-p="zpick">▼ 下降</button>
+          <button class="ghost" data-act="save" data-p="zpick">确定保存</button>
+        </div>
+        <div class="btnrow" style="margin-top:4px">
+          <button id="zSetMin" class="ghost" style="flex:1 1 100%">把当前设为工位下 / 最低点</button>
+        </div>
+      </div>
+
+      <div class="step">
+        <div class="stitle"><b>4</b>夹爪张开</div>
+        <div class="crow" data-row="gopen">
+          <span class="clbl">张开角度</span>
+          <b class="cval" data-cv="gopen">--</b>
+          <input type="number" step="1" data-angle="gopen" placeholder="目标角度">
+          <button class="primary" data-act="exec" data-p="gopen">确认执行</button>
+          <button class="ghost" data-act="save" data-p="gopen">确定保存</button>
+        </div>
+      </div>
+
+      <div class="step">
+        <div class="stitle"><b>5</b>夹爪夹紧</div>
+        <div class="crow" data-row="gclose">
+          <span class="clbl">夹紧角度</span>
+          <b class="cval" data-cv="gclose">--</b>
+          <input type="number" step="1" data-angle="gclose" placeholder="目标角度">
+          <button class="primary" data-act="exec" data-p="gclose">确认执行</button>
+          <button class="ghost" data-act="save" data-p="gclose">确定保存</button>
+        </div>
+        <div class="btnrow" style="margin-top:4px">
+          <button id="gripZero" class="ghost" style="flex:1 1 100%">把当前设为闭爪零位（下限）</button>
+        </div>
+        <div class="btnrow" style="margin-top:4px">
+          <button id="gripReset" class="stop" style="flex:1 1 100%">恢复默认夹爪标定（120/60/0）</button>
+        </div>
+        <div class="statusline" id="gripDir" style="color:var(--dim)">闭合方向：-- · 零位下限 --°</div>
+      </div>
+
+      <div class="step">
+        <div class="stitle"><b>6</b>升回工位上</div>
+        <div class="crow" data-row="ztrans">
+          <span class="clbl">工位上 Z（点动）</span>
+          <b class="cval" data-cv="ztrans">--</b>
+          <input type="number" step="50" min="1" data-jog="ztrans" placeholder="步数" value="500">
+          <button class="primary" data-act="up" data-p="ztrans">▲ 上升</button>
+          <button class="primary" data-act="down" data-p="ztrans">▼ 下降</button>
+        </div>
+      </div>
+
+      <div class="step">
+        <div class="stitle"><b>7</b>转到物料盘 1 号</div>
+        <div class="crow" data-row="tray0">
+          <span class="clbl">1 号角度</span>
+          <b class="cval" data-cv="tray0">--</b>
+          <input type="number" step="1" data-angle="tray0" placeholder="目标角度">
+          <button class="primary" data-act="exec" data-p="tray0">确认执行</button>
+          <button class="ghost" data-act="save" data-p="tray0">确定保存</button>
+        </div>
+      </div>
+
+      <div class="step">
+        <div class="stitle"><b>8</b>下降到工位中（盘面）</div>
+        <div class="crow" data-row="ztray">
+          <span class="clbl">工位中 Z</span>
+          <b class="cval" data-cv="ztray">--</b>
+          <input type="number" step="50" min="1" data-jog="ztray" placeholder="步数" value="500">
+          <button class="primary" data-act="up" data-p="ztray">▲ 上升</button>
+          <button class="primary" data-act="down" data-p="ztray">▼ 下降</button>
+          <button class="ghost" data-act="save" data-p="ztray">确定保存</button>
+        </div>
+      </div>
+
+      <div class="step">
+        <div class="stitle"><b>9</b>松开夹爪 · 升回工位上</div>
+        <div class="crow" data-row="gopen">
+          <span class="clbl">松开（同张开角）</span>
+          <b class="cval" data-cv="gopen">--</b>
+          <input type="number" step="1" data-angle="gopen" placeholder="目标角度">
+          <button class="primary" data-act="exec" data-p="gopen">确认执行</button>
+        </div>
+        <div class="crow" data-row="ztrans">
+          <span class="clbl">工位上 Z（点动）</span>
+          <b class="cval" data-cv="ztrans">--</b>
+          <input type="number" step="50" min="1" data-jog="ztrans" placeholder="步数" value="500">
+          <button class="primary" data-act="up" data-p="ztrans">▲ 上升</button>
+          <button class="primary" data-act="down" data-p="ztrans">▼ 下降</button>
+        </div>
+      </div>
+
+      <div class="step">
+        <div class="stitle"><b>10</b>转到物料盘 2 号</div>
+        <div class="crow" data-row="tray1">
+          <span class="clbl">2 号角度</span>
+          <b class="cval" data-cv="tray1">--</b>
+          <input type="number" step="1" data-angle="tray1" placeholder="目标角度">
+          <button class="primary" data-act="exec" data-p="tray1">确认执行</button>
+          <button class="ghost" data-act="save" data-p="tray1">确定保存</button>
+        </div>
+      </div>
+
+      <div class="step">
+        <div class="stitle"><b>11</b>升回工位上</div>
+        <div class="crow" data-row="ztrans">
+          <span class="clbl">工位上 Z（点动）</span>
+          <b class="cval" data-cv="ztrans">--</b>
+          <input type="number" step="50" min="1" data-jog="ztrans" placeholder="步数" value="500">
+          <button class="primary" data-act="up" data-p="ztrans">▲ 上升</button>
+          <button class="primary" data-act="down" data-p="ztrans">▼ 下降</button>
+        </div>
+      </div>
+
+      <div class="step">
+        <div class="stitle"><b>12</b>转到物料盘 3 号</div>
+        <div class="crow" data-row="tray2">
+          <span class="clbl">3 号角度</span>
+          <b class="cval" data-cv="tray2">--</b>
+          <input type="number" step="1" data-angle="tray2" placeholder="目标角度">
+          <button class="primary" data-act="exec" data-p="tray2">确认执行</button>
+          <button class="ghost" data-act="save" data-p="tray2">确定保存</button>
+        </div>
+        <div class="hint" style="margin-top:2px">⚠ 三个盘位角度必须不同，且不能等于赛道取料位 0°。</div>
+      </div>
+
+      <div class="step">
+        <div class="stitle"><b>13</b>升回工位上</div>
+        <div class="crow" data-row="ztrans">
+          <span class="clbl">工位上 Z（点动）</span>
+          <b class="cval" data-cv="ztrans">--</b>
+          <input type="number" step="50" min="1" data-jog="ztrans" placeholder="步数" value="500">
+          <button class="primary" data-act="up" data-p="ztrans">▲ 上升</button>
+          <button class="primary" data-act="down" data-p="ztrans">▼ 下降</button>
+        </div>
+      </div>
+
+      <div class="step">
+        <div class="stitle"><b>14</b>转回收臂位 90°</div>
+        <div class="crow" data-row="bstow">
+          <span class="clbl">收臂位角度</span>
+          <b class="cval" data-cv="bstow">--</b>
+          <input type="number" step="1" data-angle="bstow" placeholder="目标角度">
+          <button class="primary" data-act="exec" data-p="bstow">确认执行</button>
+          <button class="ghost" data-act="save" data-p="bstow">确定保存</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="cgroup">
+      <div class="ctitle"><span>补充 · 底盘距离</span></div>
       <div class="grid2">
-        <label class="field">地面抓取 Z 步数<input type="number" data-cfg="zpick"></label>
-        <label class="field">盘内取放 Z 步数<input type="number" data-cfg="ztray"></label>
-        <label class="field">靶环放置 Z 步数<input type="number" data-cfg="zplace"></label>
-        <label class="field">Z 最低位置<input type="number" data-cfg="zmin"></label>
-        <label class="field">Z 最高位置<input type="number" data-cfg="zmax"></label>
-        <label class="field">底座运输角<input type="number" data-cfg="bstow"></label>
-        <label class="field">底座地面抓取角<input type="number" data-cfg="bpick"></label>
-        <label class="field">底座靶环角<input type="number" data-cfg="bplace"></label>
-        <label class="field">夹爪张开角度<input type="number" data-cfg="gopen"></label>
-        <label class="field">夹爪夹紧角度<input type="number" data-cfg="gclose"></label>
-        <label class="field">夹爪零位下限<input type="number" data-cfg="gzmin"></label>
-        <label class="field">底座稳定 ms<input type="number" data-cfg="bms"></label>
-        <label class="field">夹爪稳定 ms<input type="number" data-cfg="gms"></label>
-        <label class="field">Z 定步速度<input type="number" data-cfg="lsps"></label>
-        <label class="field">物料基准 X<input type="number" data-cfg="mcx"></label>
-        <label class="field">物料基准 Y<input type="number" data-cfg="mcy"></label>
-        <label class="field">靶环基准 X<input type="number" data-cfg="rcx"></label>
-        <label class="field">靶环基准 Y<input type="number" data-cfg="rcy"></label>
-        <label class="field">视觉容差 px<input type="number" data-cfg="tol"></label>
+        <label class="field">横线 → 1 号物料 mm<input type="number" data-cfg="senter"></label>
+        <label class="field">1→2、2→3 间距 mm<input type="number" data-cfg="sstep"></label>
+      </div>
+    </div>
+
+    <div class="cgroup">
+      <div class="ctitle"><span>补充 · 视觉定位</span></div>
+      <div class="grid2">
+        <label class="field">准星左右 X<input type="number" data-cfg="mcx"></label>
+        <label class="field">准星上下 Y<input type="number" data-cfg="mcy"></label>
+        <label class="field">准星区域/容差 px（半宽）<input type="number" data-cfg="tol"></label>
         <label class="field">最低置信度<input type="number" data-cfg="minconf"></label>
-        <label class="field">最大修正次数<input type="number" data-cfg="maxiter"></label>
         <label class="field">X 修正方向 ±1<input type="number" data-cfg="xsign"></label>
         <label class="field">Y 修正方向 ±1<input type="number" data-cfg="ysign"></label>
-        <label class="field">单次对位最大位移 mm<input type="number" step="0.5" data-cfg="nudge"></label>
-        <label class="field">修正轮速步/秒<input type="number" data-cfg="asps"></label>
-        <label class="field">物料：横线→首料 mm<input type="number" data-cfg="senter"></label>
-        <label class="field">物料间距 mm<input type="number" data-cfg="sstep"></label>
-        <label class="field">抓完 3 个回线 mm<input type="number" data-cfg="sexit"></label>
-        <label class="field">靶环：横线→首环 mm<input type="number" data-cfg="tenter"></label>
-        <label class="field">靶环间距 mm<input type="number" data-cfg="tstep"></label>
+        <label class="field">对位最大轮速 步/秒<input type="number" data-cfg="asps"></label>
+      </div>
+      <div class="btnrow" style="margin-top:6px">
+        <button id="reticleApply" class="primary" style="flex:1 1 100%">🎯 应用准星（实时，不确认标定）</button>
+        <button id="reticleMode" class="primary" style="flex:1 1 100%">🎮 进入准星调节模式（WASD / QE）</button>
+      </div>
+      <div id="reticleModeBar" class="pausebanner"
+           style="display:none;animation:none;margin:6px 0;line-height:1.6">
+        🎯 <b>A/D</b> 左右 · <b>W/S</b> 上下 · <b>Q/E</b> 区域大小 · <b>Esc</b> 退出<br>
+        <span id="reticleModeVal">X=-- Y=-- 区域=--</span>
+      </div>
+      <div class="hint" style="margin-top:4px">
+        准星方框中心 = (X, Y)，半宽 = 区域/容差；物料中心落在方框内时
+        K230 显示 ALIGNED，ESP 才允许夹取。点“进入准星调节模式”后，
+        K230 屏幕会实时显示准星移动和缩放。
+      </div>
+    </div>
+
+    <div class="cgroup">
+      <div class="ctitle"><span>高级参数（稳定时间 / 速度 / 横线阈值）</span></div>
+      <div class="grid2">
+        <label class="field">底座稳定 ms<input type="number" data-cfg="bms"></label>
+        <label class="field">夹爪稳定 ms<input type="number" data-cfg="gms"></label>
+        <label class="field">升降速度 步/秒<input type="number" data-cfg="lsps"></label>
         <label class="field">横线最少黑探头<input type="number" data-cfg="sblack"></label>
         <label class="field">横线确认帧数<input type="number" data-cfg="sconfirm"></label>
         <label class="field">离站最多黑探头<input type="number" data-cfg="sclear"></label>
         <label class="field">正常线重装帧数<input type="number" data-cfg="srearm"></label>
         <label class="field">工位最小间隔 ms<input type="number" data-cfg="sinterval"></label>
       </div>
-      <button id="cfgSave" class="primary" style="width:100%;margin-top:10px">💾 一键保存全部（标定 + 调参到 Flash）</button>
-    </details>
-    <div class="hint">初始化顺序：低速点动校机械方向 → 设 Z 运输零点 → 下降/上升标定<b>升降最低点与最高点</b> → 填写固定物料盘 3 个槽位角度 → <b>把底座人工摆到运输角</b> → 实测并保存标定 → 打开底盘/升降 EN → 启动。任何中止都会使 Z 与底座基准失效，需重新确认。</div>
-    <div class="statusline" id="compMsg" style="margin-top:8px;color:var(--warn)"></div>
+      <div class="btnrow" style="margin-top:8px">
+        <button id="zReset" class="stop" style="flex:1 1 100%">恢复默认 Z 标定（限位 + 动作高度）</button>
+      </div>
+    </div>
+
+    <button id="cfgSave" class="primary" style="width:100%;margin-top:12px">💾 保存全部标定</button>
+
+    <div class="hint">
+      <b>执行</b>：Z 行填步数后点 ▲上升 / ▼下降（输入框里按回车 = 上升，
+      填负数再回车 = 下降）；舵机行填目标角度，点“确认执行”或按回车。<br>
+      <b>确定保存</b>：到位后把当前角度/Z 位置写入这一项，立即写 Flash。<br>
+      Z 值单位是微步（16 微步 = 1 整步）；工位上为 0 时，向下动作都是负数。
+      “补充 · 底盘距离 / 视觉定位”和高级参数需要点“保存全部标定”确认。
+    </div>
+  </section>
+
+  <section class="card" style="order:-2">
+    <h2>参数汇总 <span id="paramState" class="badge">--</span></h2>
+    <div class="statusline" style="color:var(--dim)">
+      当前设备里已保存的标定值；下次改程序或烧录可直接照抄。
+    </div>
+    <pre id="paramDump" style="white-space:pre-wrap;font-size:11px;line-height:1.6;
+color:#b7c6d6;background:#0a121a;border:1px solid var(--line);border-radius:10px;
+padding:10px;margin:8px 0;overflow:auto">等待状态…</pre>
+    <button id="paramCopy" class="primary" style="width:100%">📋 复制全部参数</button>
+  </section>
+
+  <section class="card" style="order:-1">
+    <h2>手动调试 / 位姿记录 <span class="badge">手动</span></h2>
+    <div class="statusline" id="poseNowLine" style="color:var(--dim)">
+      当前：底座 --° · 夹爪 --° · Z -- 步
+    </div>
+    <div class="cgroup">
+      <div class="ctitle"><span>舵机 / Z 轴（汇总）</span></div>
+      <div class="crow">
+        <span class="clbl">底座 CH0</span>
+        <input type="number" id="manBase" min="0" max="180" step="1" placeholder="目标角度">
+        <button id="manBaseGo" class="primary">确认执行</button>
+      </div>
+      <div class="crow">
+        <span class="clbl">夹爪 CH8</span>
+        <input type="number" id="manGrip" min="0" max="180" step="1" placeholder="目标角度">
+        <button id="manGripGo" class="primary">确认执行</button>
+      </div>
+      <div class="crow">
+        <span class="clbl">Z 点动</span>
+        <input type="number" id="manZStep" min="1" step="50" value="500" placeholder="步数">
+        <button id="manZUp" class="primary">▲ 上升</button>
+        <button id="manZDown" class="primary">▼ 下降</button>
+      </div>
+      <div class="btnrow" style="margin-top:6px">
+        <button id="poseZero" class="primary" style="flex:1 1 100%">
+          ⏮ 一键回零（底座 90° / Z 最高）
+        </button>
+      </div>
+    </div>
+    <div class="cgroup">
+      <div class="ctitle"><span>位姿记录</span></div>
+      <div class="crow">
+        <input type="text" id="poseLabel" placeholder="名称（可选）" style="width:130px">
+        <button id="poseRecord" class="primary">📌 记录当前位姿</button>
+        <button id="poseClear" class="stop">清空</button>
+      </div>
+      <div id="poseList"></div>
+      <div class="hint">“确定保存”标定时会自动记录当前位姿；也可以手动记录。
+        列表会同步到上面的“参数汇总”，可一起复制。</div>
+    </div>
+    <div class="hint">准星调节：在“标定流程 · 视觉定位”里点“进入准星调节模式”，
+      用 <b>A/D</b> 左右、<b>W/S</b> 上下、<b>Q/E</b> 大小，<b>Esc</b> 退出。</div>
   </section>
 
 </main>
@@ -540,30 +806,6 @@ async function servoConfirm(ch) {
 }
 $("s0Go").onclick = () => servoConfirm(0);
 $("s8Go").onclick = () => servoConfirm(8);
-
-function trayGo(idx) {
-  const a = Math.round(+$(`tray${idx}`).value);
-  if (!Number.isFinite(a) || a < 0 || a > 180) return;
-  $("s0").value = a;
-  $("a0").textContent = a + "°";
-  srvPending[0] = true;
-  api(`/api/servo?ch=0&a=${a}`);
-  $("compMsg").textContent = `底座慢速转到槽${idx}角度 ${a}°`;
-  setTimeout(() => { srvPending[0] = false; }, 300);
-}
-$("trayGo0").onclick = () => trayGo(0);
-$("trayGo1").onclick = () => trayGo(1);
-$("trayGo2").onclick = () => trayGo(2);
-
-$("trayAnglesSave").onclick = async () => {
-  const params = `tray0=${+$("tray0").value || 0}&tray1=${+$("tray1").value || 0}&tray2=${+$("tray2").value || 0}`;
-  const j = await api(`/api/competition/cmd?cmd=tray_angles&${params}`);
-  $("compMsg").textContent = j.ok
-    ? `物料盘槽位角度已保存：${j.tray0} / ${j.tray1} / ${j.tray2}°`
-    : (j.msg || "保存失败");
-  if (j.ok) S.cfgEditing = false;
-  await pollComp();
-};
 
 /* ---- 急停 / 解除 ---- */
 $("estopBtn").onclick = () => {
@@ -746,10 +988,46 @@ async function compCommand(url, success) {
   $("compMsg").textContent = j.ok ? success : (j.msg || "命令被拒绝");
   await pollComp();
 }
+$("applyCalib").onclick = async () => {
+  if (!window.confirm("请确认机械臂已在工位上、底座 90°、周围安全。\n" +
+      "将保存并确认标定、保存调参、切换全自动、把当前设为 Z 零点；不会启动。继续？")) return;
+  $("compMsg").textContent = "正在应用标定…";
+  let j = await api("/api/competition/config?confirm=1");
+  if (!j.ok) { $("compMsg").textContent = "保存标定失败：" + (j.msg || ""); return; }
+  j = await api("/settings?save=1");
+  if (!j.ok) { $("compMsg").textContent = "调参保存失败：" + (j.msg || ""); return; }
+  j = await api("/api/competition/cmd?cmd=debug&on=0");
+  if (!j.ok) { $("compMsg").textContent = "切换全自动失败：" + (j.msg || ""); return; }
+  j = await api("/api/competition/cmd?cmd=z_zero");
+  if (!j.ok) { $("compMsg").textContent = "Z 零点设置失败：" + (j.msg || ""); return; }
+  $("compMsg").textContent =
+    "标定已应用：已确认、调参已保存、已切全自动、Z 零点已设置（未启动）";
+  await pollComp();
+};
 $("compStart").onclick = () => {
   if (window.confirm("已确认机械周围安全、全部初始化与标定完成？")) {
     compCommand("/api/competition/cmd?cmd=start", "比赛流程已启动");
   }
+};
+$("pickOnce").onclick = () => {
+  const st = S.status || {};
+  const en = st.en || [0, 0];
+  if (!en[0] || !en[1]) {
+    $("compMsg").textContent = "请先打开底盘 EN 和升降 EN，再执行一键抓取";
+    return;
+  }
+  if (!S.comp || !S.comp.cfgok || !S.comp.zok) {
+    $("compMsg").textContent = "请先完成标定确认和 Z 零点（可用“一键应用标定”）";
+    return;
+  }
+  if (!S.comp.link || !S.comp.link.online) {
+    $("compMsg").textContent = "K230 未在线，一键抓取需要视觉对位";
+    return;
+  }
+  if (!window.confirm("确认小车已停在物料前、物料在相机视野内？\n" +
+      "将自动转 0°、视觉对位并抓取一个物料，完成后结束。")) return;
+  compCommand("/api/competition/cmd?cmd=pick_once",
+              "一键抓取已启动：0° → 视觉对位 → 抓取");
 };
 $("compAbort").onclick = () => compCommand("/api/stop", "已全局中止，请重新初始化");
 $("compResume").onclick = () => {
@@ -758,23 +1036,16 @@ $("compResume").onclick = () => {
 $("compExecute").onclick = () => {
   compCommand("/api/competition/cmd?cmd=execute", "已开始执行本站动作，请勿手动干预");
 };
-$("teachSave").onclick = async () => {
-  const step = $("teachStep").value;
-  const j = await api(`/api/competition/teach?step=${step}`);
-  $("teachMsg").textContent = j.ok
-    ? `已记录 ${step} = ${j.value}（已写入 Flash）`
-    : (j.msg || "示教失败：请先停止运动");
-  await pollComp();
-};
 $("zZero").onclick = () => {
-  if (window.confirm("确认当前 Z 滑块处于运输安全零点？")) {
-    compCommand("/api/competition/cmd?cmd=z_zero", "Z 零点已确认");
+  if (window.confirm("确认机械臂当前在“工位上”，并把它设为 Z 零点？")) {
+    compCommand("/api/competition/cmd?cmd=z_zero", "已把当前设为工位上 / 零点");
   }
 };
 async function zSetLimit(which) {
   const j = await api(`/api/competition/cmd?cmd=z_set_${which}`);
   $("compMsg").textContent = j.ok
-    ? `已记录${which === "min" ? "最低点" : "最高点"} ${j.value} 步（限位 ${j.zmin} ~ ${j.zmax}）` +
+    ? `已记录${which === "min" ? "工位下（最低点）" : "工位上（最高点）"} ${j.value} 步` +
+      `（限位 ${j.zmin} ~ ${j.zmax}）` +
       (j.clamped ? "；动作 Z 已按限位夹紧" : "")
     : (j.msg || "标定失败");
   await pollComp();
@@ -803,18 +1074,6 @@ $("gripZero").onclick = async () => {
     await poll();
   }
 };
-async function gripTeach(step, label) {
-  const j = await api(`/api/competition/teach?step=${step}`);
-  $("compMsg").textContent = j.ok
-    ? `已把当前夹爪角度 ${j.value}° 记录为${label}，并写入 Flash`
-    : (j.msg || "记录失败：请先停止运动");
-  if (j.ok) {
-    await pollComp();
-    await poll();
-  }
-}
-$("gripTeachOpen").onclick = () => gripTeach("gopen", "张开角度");
-$("gripTeachClose").onclick = () => gripTeach("gclose", "夹紧角度");
 async function gripRun(state) {
   const j = await api(`/api/competition/cmd?cmd=gripper_${state}`);
   const cfg = (S.comp && S.comp.cfg) || {};
@@ -857,28 +1116,499 @@ $("cfgSave").onclick = async () => {
   await pollComp();
 };
 
+/* 实时调 K230 准星：不改确认状态，立即下发 */
+$("reticleApply").onclick = async () => {
+  const val = key => Math.round(+(document.querySelector(
+    `[data-cfg="${key}"]`).value));
+  const x = val("mcx");
+  const y = val("mcy");
+  const s = val("tol");
+  if (![x, y, s].every(Number.isFinite)) {
+    $("calibMsg").textContent = "准星参数无效";
+    return;
+  }
+  const j = await api(`/api/competition/cmd?cmd=reticle&x=${x}&y=${y}&size=${s}`);
+  $("calibMsg").textContent = j.ok
+    ? `准星已更新：X=${x}, Y=${y}, 区域=${s}px`
+    : (j.msg || "准星更新失败");
+  if (j.ok) {
+    S.cfgEditing = false;
+    await pollComp();
+  }
+};
+
+/* 准星调节模式：WASD 调位置、Q/E 调区域大小，Esc 退出并保存 */
+let reticleModeOn = false;
+let reticleSaveTimer = 0;
+let lastReticleSend = 0;
+function reticleField(key, fallback) {
+  const el = document.querySelector(`[data-cfg="${key}"]`);
+  if (!el || el.value === "") return fallback;
+  const v = Number(el.value);
+  return Number.isFinite(v) ? Math.round(v) : fallback;
+}
+function setReticleField(key, value) {
+  const el = document.querySelector(`[data-cfg="${key}"]`);
+  if (el) el.value = value;
+}
+function sendReticle(x, y, s, persist) {
+  return api(`/api/competition/cmd?cmd=reticle&x=${x}&y=${y}&size=${s}` +
+             `&save=${persist ? 1 : 0}`);
+}
+function reticleBar() {
+  if (!$("reticleModeVal")) return;
+  $("reticleModeVal").textContent =
+    `X=${reticleField("mcx", 320)}  Y=${reticleField("mcy", 240)}  ` +
+    `区域=${reticleField("tol", 8)}px`;
+}
+function nudgeReticle(dx, dy, ds) {
+  if (!reticleModeOn) return;
+  if (S.comp && S.comp.running && S.comp.state !== "DEBUG_PAUSE") {
+    $("calibMsg").textContent = "自动流程运行中，不能调准星";
+    return;
+  }
+  const x = Math.max(0, Math.min(639, reticleField("mcx", 320) + dx));
+  const y = Math.max(0, Math.min(479, reticleField("mcy", 240) + dy));
+  const s = Math.max(1, Math.min(100, reticleField("tol", 8) + ds));
+  setReticleField("mcx", x);
+  setReticleField("mcy", y);
+  setReticleField("tol", s);
+  reticleBar();
+  const now = performance.now();
+  if (now - lastReticleSend >= 50) {
+    lastReticleSend = now;
+    sendReticle(x, y, s, false);
+  }
+  clearTimeout(reticleSaveTimer);
+  reticleSaveTimer = setTimeout(() => sendReticle(
+    reticleField("mcx", 320), reticleField("mcy", 240),
+    reticleField("tol", 8), true), 900);
+}
+function enterReticleMode() {
+  if (S.comp && S.comp.running && S.comp.state !== "DEBUG_PAUSE") {
+    $("calibMsg").textContent = "自动流程运行中，不能进入准星调节";
+    return;
+  }
+  reticleModeOn = true;
+  S.cfgEditing = true;   /* 调节期间不让 200ms 轮询覆盖输入框 */
+  $("reticleMode").textContent = "✔ 退出准星调节模式（Esc）";
+  $("reticleModeBar").style.display = "block";
+  if (document.activeElement && document.activeElement.blur) {
+    document.activeElement.blur();
+  }
+  reticleBar();
+  sendReticle(reticleField("mcx", 320), reticleField("mcy", 240),
+              reticleField("tol", 8), false);
+  $("calibMsg").textContent =
+    "准星调节：A/D 左右，W/S 上下，Q/E 大小，Esc 退出";
+}
+async function exitReticleMode() {
+  if (!reticleModeOn) return;
+  reticleModeOn = false;
+  clearTimeout(reticleSaveTimer);
+  const x = reticleField("mcx", 320);
+  const y = reticleField("mcy", 240);
+  const s = reticleField("tol", 8);
+  const j = await sendReticle(x, y, s, true);
+  S.cfgEditing = false;
+  $("reticleMode").textContent = "🎮 进入准星调节模式（WASD / QE）";
+  $("reticleModeBar").style.display = "none";
+  $("calibMsg").textContent = j.ok
+    ? `准星已保存：X=${x}, Y=${y}, 区域=${s}px`
+    : (j.msg || "准星保存失败");
+  await pollComp();
+}
+$("reticleMode").onclick = () => {
+  if (reticleModeOn) {
+    exitReticleMode();
+  } else {
+    enterReticleMode();
+  }
+};
+document.addEventListener("keydown", ev => {
+  if (!reticleModeOn) return;
+  if (ev.key === "Escape") {
+    ev.preventDefault();
+    exitReticleMode();
+    return;
+  }
+  const t = ev.target;
+  if (t && t.matches && t.matches("input, textarea, select")) return;
+  const k = ev.key.toLowerCase();
+  let dx = 0, dy = 0, ds = 0;
+  if (k === "a") dx = -5;
+  else if (k === "d") dx = 5;
+  else if (k === "w") dy = -5;
+  else if (k === "s") dy = 5;
+  else if (k === "q") ds = -2;
+  else if (k === "e") ds = 2;
+  else return;
+  ev.preventDefault();
+  nudgeReticle(dx, dy, ds);
+});
+
+/* ---- 标定流程：填目标 → 确认执行 → 确定保存 ---- */
+const PKIND = { gopen: "grip", gclose: "grip", bstow: "base", bpick: "base",
+  bplace: "base", tray0: "base", tray1: "base", tray2: "base",
+  ztrans: "z", zpick: "z", ztray: "z", zplace: "z" };
+
+function calibFmt(p, v) {
+  if (v === undefined || v === null) return "--";
+  return PKIND[p] === "z" ? `${Math.round(v)} 步` : `${Math.round(v)}°`;
+}
+function calibSay(t) { $("calibMsg").textContent = t; }
+
+async function calibExec(p, row) {
+  const inp = row && row.querySelector("input");
+  if (!inp || inp.value === "") { calibSay("请先填入目标角度"); return; }
+  const v = Number(inp.value);
+  if (!Number.isFinite(v) || !Number.isInteger(v) || v < 0 || v > 180) {
+    calibSay("角度必须是 0~180 的整数");
+    return;
+  }
+  const url = `/api/servo?ch=${PKIND[p] === "grip" ? 8 : 0}&a=${v}`;
+  const j = await api(url);
+  const hasSave = !!row.querySelector('button[data-act="save"]');
+  calibSay(j.ok
+    ? `已执行：转到 ${v}°${hasSave ? "；到位后点“确定保存”" : ""}`
+    : (j.msg || "执行被拒绝"));
+}
+
+/* Z 行的 ▲/▼：按输入框里的步数立即点动（与运动控制卡片一致） */
+async function calibJog(p, row, dir) {
+  const inp = row && row.querySelector("input");
+  const v = Math.abs(Math.round(Number(inp && inp.value)));
+  if (!Number.isFinite(v) || v <= 0) { calibSay("请先填入正的步数"); return; }
+  const j = await api(`/api/lift_step?steps=${dir * v}`);
+  const hasSave = !!row.querySelector('button[data-act="save"]');
+  calibSay(j.ok
+    ? `已执行：${dir > 0 ? "上升" : "下降"} ${v} 步${hasSave ? "；到位后点“确定保存”" : ""}`
+    : (j.msg || "执行被拒绝"));
+}
+
+async function calibSave(p) {
+  const j = await api(`/api/competition/teach?step=${encodeURIComponent(p)}`);
+  if (j.ok) {
+    calibSay(`已保存 ${p} = ${calibFmt(p, j.value)}（已写入 Flash）`);
+    await pollComp();
+    recordPose("标定 " + (PLABEL[p] || p));
+  } else {
+    calibSay(j.msg || "保存失败");
+  }
+}
+
+$("calibCard").addEventListener("click", async ev => {
+  const b = ev.target.closest("button[data-act]");
+  if (!b) return;
+  const row = b.closest(".crow");
+  if (b.dataset.act === "exec") {
+    await calibExec(b.dataset.p, row);
+  } else if (b.dataset.act === "up") {
+    await calibJog(b.dataset.p, row, 1);
+  } else if (b.dataset.act === "down") {
+    await calibJog(b.dataset.p, row, -1);
+  } else if (b.dataset.act === "save") {
+    await calibSave(b.dataset.p);
+  }
+});
+
+/* 回车：舵机行 = 确认执行；Z 行 = 正数上升、负数下降 */
+$("calibCard").addEventListener("keydown", ev => {
+  if (ev.key !== "Enter" || !ev.target.matches("input")) return;
+  const row = ev.target.closest(".crow");
+  if (!row) return;
+  const exec = row.querySelector('button[data-act="exec"]');
+  if (exec) {
+    ev.preventDefault();
+    exec.click();
+    return;
+  }
+  const up = row.querySelector('button[data-act="up"]');
+  const down = row.querySelector('button[data-act="down"]');
+  if (up || down) {
+    ev.preventDefault();
+    const v = Number(ev.target.value);
+    const btn = (v < 0 ? down : up);
+    if (btn) btn.click();
+  }
+});
+
+/* ---- 位姿记录 + 手动调试汇总 ---- */
+const POSE_KEY = "armPoseLogV1";
+let poses = [];
+try {
+  poses = JSON.parse(localStorage.getItem(POSE_KEY) || "[]");
+} catch (e) {
+  poses = [];
+}
+if (!Array.isArray(poses)) poses = [];
+const PLABEL = {
+  ztrans: "工位上 Z", zpick: "工位下 Z", ztray: "工位中 Z",
+  gopen: "夹爪张开", gclose: "夹爪夹紧",
+  bpick: "赛道取料位", bstow: "收臂位",
+  tray0: "物料盘 1 号", tray1: "物料盘 2 号", tray2: "物料盘 3 号",
+};
+const esc = s => String(s).replace(/[&<>"']/g,
+  c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function savePoses() {
+  try { localStorage.setItem(POSE_KEY, JSON.stringify(poses)); } catch (e) {}
+}
+function currentPose() {
+  const st = S.status || {};
+  const srv = st.srv || [];
+  return {
+    base: Math.round(srv[0] !== undefined ? srv[0] : 90),
+    grip: Math.round(srv[2] !== undefined ? srv[2] : 90),
+    z: Math.round((S.comp && S.comp.zpos) || 0),
+  };
+}
+function poseStamp(t) {
+  const d = new Date(t || Date.now());
+  const p = n => String(n).padStart(2, "0");
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+function recordPose(label) {
+  const p = currentPose();
+  const last = poses[poses.length - 1];
+  if (last && last.label === label && last.base === p.base &&
+      last.grip === p.grip && last.z === p.z) {
+    return;
+  }
+  p.t = Date.now();
+  p.label = label || `位姿 ${poses.length + 1}`;
+  poses.push(p);
+  if (poses.length > 50) poses.shift();
+  savePoses();
+  renderPoses();
+  if (S.comp) renderParams(S.comp);
+}
+function renderPoses() {
+  const host = $("poseList");
+  if (!host) return;
+  if (!poses.length) {
+    host.innerHTML = `<div class="hint" style="margin:4px 0">还没有记录：点“记录当前位姿”，或完成一次标定保存。</div>`;
+    return;
+  }
+  host.innerHTML = poses.map((p, i) => `
+    <div class="prow">
+      <span class="pl">#${i + 1} ${poseStamp(p.t)} ${esc(p.label)}</span>
+      <span class="pv">底座 ${p.base}° / 夹爪 ${p.grip}° / Z ${p.z}</span>
+      <button class="ghost" data-pose="${i}" data-pact="goto">去</button>
+      <button class="ghost" data-pose="${i}" data-pact="del">删</button>
+    </div>`).join("");
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function waitLift(target, timeout = 8000) {
+  const t0 = performance.now();
+  while (performance.now() - t0 < timeout) {
+    const s = await api("/api/status");
+    if (s && s.zpos !== undefined && !s.zmove &&
+        Math.abs(s.zpos - target) <= 30) return true;
+    await sleep(100);
+  }
+  return false;
+}
+async function gotoPose(p) {
+  const cur = Math.round((S.comp && S.comp.zpos) || 0);
+  const srv = (S.status && S.status.srv) || [];
+  const baseCur = Math.round(srv[0] !== undefined ? srv[0] : 90);
+  const baseWait = Math.abs(p.base - baseCur) * 35 + 700;
+  const dz = p.z - cur;
+  if (dz > 0) {
+    const r = await api(`/api/lift_step?steps=${dz}`);
+    if (!r.ok || !await waitLift(p.z)) {
+      $("compMsg").textContent = "前往失败：Z 未升到位，未转底座";
+      return;
+    }
+    await api(`/api/servo?ch=0&a=${p.base}`);
+    await sleep(baseWait);
+  } else {
+    await api(`/api/servo?ch=0&a=${p.base}`);
+    await sleep(baseWait);
+    if (dz < 0) await api(`/api/lift_step?steps=${dz}`);
+  }
+  await api(`/api/servo?ch=8&a=${p.grip}`);
+  $("compMsg").textContent = `已前往位姿：${p.label}`;
+}
+function manualServo(ch, id) {
+  if ($(id).value === "") {
+    $("compMsg").textContent = "请先填入目标角度";
+    return;
+  }
+  const a = Math.round(+$(id).value);
+  if (!Number.isFinite(a) || a < 0 || a > 180) {
+    $("compMsg").textContent = "角度必须是 0~180";
+    return;
+  }
+  api(`/api/servo?ch=${ch}&a=${a}`).then(j => {
+    $("compMsg").textContent = j.ok ? `CH${ch} 正在转到 ${a}°` : (j.msg || "舵机命令失败");
+  });
+}
+$("manBaseGo").onclick = () => manualServo(0, "manBase");
+$("manGripGo").onclick = () => manualServo(8, "manGrip");
+$("manZUp").onclick = () => {
+  const n = Math.abs(Math.round(+$("manZStep").value)) || 500;
+  api(`/api/lift_step?steps=${n}`).then(j => {
+    $("compMsg").textContent = j.ok ? `升降上升 ${n} 步` : (j.msg || "升降命令失败");
+  });
+};
+$("manZDown").onclick = () => {
+  const n = Math.abs(Math.round(+$("manZStep").value)) || 500;
+  api(`/api/lift_step?steps=${-n}`).then(j => {
+    $("compMsg").textContent = j.ok ? `升降下降 ${n} 步` : (j.msg || "升降命令失败");
+  });
+};
+$("poseRecord").onclick = () => {
+  const label = $("poseLabel").value.trim();
+  recordPose(label);
+  $("poseLabel").value = "";
+  $("compMsg").textContent = "已记录当前位姿";
+};
+$("poseLabel").addEventListener("keydown", ev => {
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    $("poseRecord").click();
+  }
+});
+$("poseClear").onclick = () => {
+  if (!poses.length) return;
+  if (!window.confirm("清空全部位姿记录？")) return;
+  poses = [];
+  savePoses();
+  renderPoses();
+  if (S.comp) renderParams(S.comp);
+};
+$("poseList").addEventListener("click", async ev => {
+  const b = ev.target.closest("button[data-pose]");
+  if (!b) return;
+  const idx = +b.dataset.pose;
+  const p = poses[idx];
+  if (!p) return;
+  if (b.dataset.pact === "del") {
+    poses.splice(idx, 1);
+    savePoses();
+    renderPoses();
+    if (S.comp) renderParams(S.comp);
+  } else {
+    await gotoPose(p);
+  }
+});
+$("poseZero").onclick = async () => {
+  if (!window.confirm("一键回零：先把 Z 升到最高点，再把底座转到 90°？")) return;
+  const cfg = (S.comp && S.comp.cfg) || {};
+  const target = cfg.ztrans !== undefined ? cfg.ztrans : 0;
+  const cur = Math.round((S.comp && S.comp.zpos) || 0);
+  if (cur !== target) {
+    const r = await api(`/api/lift_step?steps=${target - cur}`);
+    if (!r.ok || !await waitLift(target)) {
+      $("compMsg").textContent = "回零失败：Z 未到最高点，未转底座（检查升降 EN/限位）";
+      return;
+    }
+  }
+  const b = await api("/api/servo?ch=0&a=90");
+  $("compMsg").textContent = b.ok
+    ? "已回零：Z 最高点、底座 90°"
+    : "Z 已到最高，但底座 90° 命令失败";
+  if (b.ok) {
+    await sleep(150);   /* 等 50ms 状态轮询刷新到底座目标角 */
+    recordPose("一键回零");
+  }
+};
+renderPoses();
+
+/* 参数汇总：把当前已保存的标定值列成可直接照抄的文本 */
+function renderParams(j) {
+  const c = j.cfg || {};
+  const v = k => (c[k] === undefined ? "--" : c[k]);
+  const lines = [
+    "# 取料装盘标定参数（Z 单位：1/16 微步）",
+    `z_transport    = ${v("ztrans")}    # 工位上`,
+    `z_ground_pick  = ${v("zpick")}     # 工位下`,
+    `z_tray         = ${v("ztray")}     # 工位中`,
+    `z_min          = ${v("zmin")}`,
+    `z_max          = ${v("zmax")}`,
+    "",
+    `base_pick      = ${v("bpick")}     # 赛道取料位 0°`,
+    `base_stow      = ${v("bstow")}     # 收臂位 90°`,
+    `tray_angles[0] = ${v("tray0")}     # 物料盘 1 号`,
+    `tray_angles[1] = ${v("tray1")}     # 物料盘 2 号`,
+    `tray_angles[2] = ${v("tray2")}     # 物料盘 3 号`,
+    "",
+    `gripper_open    = ${v("gopen")}    # 夹爪张开`,
+    `gripper_closed  = ${v("gclose")}   # 夹爪夹紧`,
+    `gripper_min_deg = ${v("gzmin")}    # 闭爪零位`,
+    "",
+    `source_enter_mm = ${v("senter")}   # 横线→1 号物料 mm`,
+    `source_step_mm  = ${v("sstep")}    # 1→2、2→3 间距 mm`,
+    "",
+    `material_target_cx = ${v("mcx")}  material_target_cy = ${v("mcy")}`,
+    `vision_tolerance_px = ${v("tol")}  vision_min_confidence = ${v("minconf")}`,
+    `vision_x_sign = ${v("xsign")}  vision_y_sign = ${v("ysign")}`,
+    `align_speed_sps = ${v("asps")}`,
+    "",
+    `base_settle_ms = ${v("bms")}  gripper_settle_ms = ${v("gms")}  lift_speed_sps = ${v("lsps")}`,
+    `station.min_black = ${v("sblack")}  confirm_frames = ${v("sconfirm")}`,
+    `station.clear_max_black = ${v("sclear")}  rearm_frames = ${v("srearm")}  min_interval_ms = ${v("sinterval")}`,
+  ];
+  const st = S.status || {};
+  const srv = st.srv || [];
+  lines.push("", "# 当前位姿（底座° / 夹爪° / Z 微步）");
+  lines.push(`base=${srv[0] !== undefined ? Math.round(srv[0]) : "--"} ` +
+             `grip=${srv[2] !== undefined ? Math.round(srv[2]) : "--"} z=${j.zpos}`);
+  if (poses.length) {
+    lines.push("", "# 位姿记录（底座° / 夹爪° / Z 微步）");
+    poses.forEach((p, i) => {
+      lines.push(`${i + 1}. ${p.label}  base=${p.base} grip=${p.grip} z=${p.z}`);
+    });
+  }
+  const text = lines.join("\n");
+  if ($("paramDump").textContent !== text) {
+    $("paramDump").textContent = text;
+  }
+  $("paramState").textContent = j.cfgok ? "已确认" : "未确认";
+  $("paramState").className = "badge " + (j.cfgok ? "ok" : "warn");
+}
+
+$("paramCopy").onclick = async () => {
+  const text = $("paramDump").textContent;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    $("paramCopy").textContent = "✔ 已复制";
+    setTimeout(() => { $("paramCopy").textContent = "📋 复制全部参数"; }, 1500);
+  } catch (e) {
+    $("paramCopy").textContent = "复制失败，请手动选择文本";
+  }
+};
+
 function renderComp(j) {
   S.comp = j;
   const paused = j.state === "DEBUG_PAUSE";
   $("compState").textContent = j.state;
   $("compState").className = "badge " + (paused ? "warn" : (j.error !== "NONE" ? "bad" : (j.running ? "ok" : "")));
-  const isTarget = j.pk === 2;
   const pauseBanner = $("compPauseBanner");
   pauseBanner.style.display = paused ? "block" : "none";
   pauseBanner.textContent = j.cross
     ? "正在跨线，请稍候…"
     : (j.dmode
-        ? (isTarget
-            ? "调试模式（靶环站）：可手动遥控/盲走；开识别对准后点“执行放置”，底座会转到对应物料槽角度取料"
-            : "调试模式（物料站）：可手动遥控/盲走，先点“开启 K230 识别”对准，再点“执行抓取”")
-        : (isTarget
-            ? "站点触发（靶环站）：先人工对位，再点“执行放置”｜固定物料盘按颜色选槽位"
-            : "站点触发（物料站）：人工对位后点“执行抓取”｜可用方向键、升降和舵机"));
-  $("compExecute").textContent = isTarget ? "▶ 执行放置" : "▶ 执行抓取";
+        ? "人工调试：可手动遥控/盲走，先点“开启 K230 识别”对准，再点“执行抓取”"
+        : "站点触发：人工对位后点“执行抓取”｜可用方向键、升降和舵机");
+  $("compExecute").textContent = "▶ 执行抓取";
   $("compExecute").disabled = !paused || !!j.cross;
   $("compResume").disabled = !paused || !!j.cross;
   const seconds = Math.max(0, j.run_ms / 1000).toFixed(1);
-  $("compInfo").textContent = `已装 ${j.picked}/3 · 已放 ${j.placed}/3 · 运行 ${seconds}s · Z=${j.zpos} 步` +
+  $("compInfo").textContent = `已装 ${j.picked}/3 · 运行 ${seconds}s · Z=${j.zpos} 步` +
     ` | 初始化：Z ${j.zok ? "有效" : "无效"}` +
     ` / 标定 ${j.cfgok ? "已确认" : "未确认"} | 故障：${j.error}`;
 
@@ -916,23 +1646,21 @@ function renderComp(j) {
 
   $("visionInfo").textContent = `K230 ${j.link.online ? "在线" : "离线"} · 模式 ${j.link.mode}/${j.link.ack}` +
     ` · ${j.vision.detected ? (j.vision.stable ? "稳定" : "检测中") : "无目标"}` +
+    ` · ${j.vision.detected ? (j.vision.inside ? "准星内" : "准星外") : ""}` +
     ` · ${colorNames[j.vision.color] || "未知"} (${j.vision.cx},${j.vision.cy})` +
     ` · 置信度 ${j.vision.conf}% · 数据年龄 ${j.vision.age}ms`;
 
   $("compStart").disabled = !!j.running;
+  $("pickOnce").disabled = !!j.running;
+  $("applyCalib").disabled = !!j.running;
   $("zZero").disabled = !!j.running;
   $("zSetMin").disabled = !!j.running;
   $("zSetMax").disabled = !!j.running;
   $("zReset").disabled = !!j.running;
   $("gripReset").disabled = !!j.running;
   $("zLimInfo").textContent =
-    `升降限位：最低 ${j.cfg.zmin} / 最高 ${j.cfg.zmax} 步 · 当前 ${j.zpos} 步 ` +
-    `| 动作 Z：抓取 ${j.cfg.zpick} / 盘 ${j.cfg.ztray} / 放置 ${j.cfg.zplace}`;
-  $("trayAnglesInfo").textContent =
-    `${j.cfg.tray0} / ${j.cfg.tray1} / ${j.cfg.tray2}°`;
-  $("trayGo0").textContent = `槽0 → ${j.cfg.tray0}°`;
-  $("trayGo1").textContent = `槽1 → ${j.cfg.tray1}°`;
-  $("trayGo2").textContent = `槽2 → ${j.cfg.tray2}°`;
+    `升降限位：工位下 ${j.cfg.zmin} / 工位上 ${j.cfg.zmax} 步 · 当前 ${j.zpos} 步 ` +
+    `| 动作：工位下 ${j.cfg.zpick} / 工位中 ${j.cfg.ztray} / 工位上 ${j.cfg.ztrans}`;
   if (!S.cfgEditing) {
     cfgElements.forEach(el => {
       if (document.activeElement !== el &&
@@ -941,6 +1669,16 @@ function renderComp(j) {
       }
     });
   }
+  /* 流程标定页的实时值 */
+  document.querySelectorAll("[data-cv]").forEach(el => {
+    el.textContent = calibFmt(el.dataset.cv, j.cfg[el.dataset.cv]);
+  });
+  document.querySelectorAll("input[data-angle]").forEach(el => {
+    const v = j.cfg[el.dataset.angle];
+    if (v !== undefined && document.activeElement !== el) {
+      el.placeholder = `${Math.round(v)}°`;
+    }
+  });
 
   /* 夹爪方向指示 + 零位下限 */
   const gopen = j.cfg.gopen, gclose = j.cfg.gclose, gzmin = j.cfg.gzmin;
@@ -957,6 +1695,15 @@ function renderComp(j) {
   const s8 = $("s8");
   s8.min = gzmin;   /* 滑块不允许低于闭爪零位 */
   if (+s8.value < gzmin) s8.value = gzmin;
+
+  const srv = (S.status && S.status.srv) || [];
+  $("poseNowLine").textContent =
+    `当前：底座 ${srv[0] !== undefined ? Math.round(srv[0]) : "--"}° · ` +
+    `夹爪 ${srv[2] !== undefined ? Math.round(srv[2]) : "--"}° · Z ${j.zpos} 步`;
+  if (srv[0] !== undefined) $("manBase").placeholder = `${Math.round(srv[0])}°`;
+  if (srv[2] !== undefined) $("manGrip").placeholder = `${Math.round(srv[2])}°`;
+
+  renderParams(j);
 }
 
 async function pollComp() {

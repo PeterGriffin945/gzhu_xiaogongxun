@@ -22,7 +22,7 @@
 | 360° 舵机转固定角度 | `lu9685_pulse_start(ch, speed_angle, duration_ms, -1)` |
 | 读探头电压 | `ads1115_get_latest(float v[8], &seq)` |
 | 读视觉结果 | `k230_link_result_fresh(mode)` + `k230_link_get_result(&r)` |
-| 跑完整三取三放 | 标定 + `competition_set_z_zero()` + `competition_start()` |
+| 跑完整取料装盘（3 个） | 标定 + `competition_set_z_zero()` + `competition_start()` |
 | 不用 Web，纯 C 控制 | 只依赖 `chassis.h` / `mecanum.h` / `stepper.h` |
 
 **硬约束**：不要在 ISR 里调用任何 I2C / UART / FreeRTOS 阻塞函数；步进轴速度上限
@@ -472,6 +472,7 @@ typedef struct {
     vision_color_t color;
     bool detected;
     bool stable;
+    bool inside;        /* K230 准星方框内判定 */
     uint16_t cx;
     uint16_t cy;
     uint16_t area;
@@ -635,10 +636,10 @@ typedef enum {
 } manipulator_status_t;
 
 typedef struct {
-    int32_t z_transport;        // 运输位 Z，步；valid_config 要求必须为 0
-    int32_t z_ground_pick;      // 地面抓取 Z，步；0..z_max
-    int32_t z_tray;             // 盘内取放 Z，步；0..z_max
-    int32_t z_ground_place;     // 靶环放置 Z，步；0..z_max
+    int32_t z_transport;        // 运输位 Z，微步；z_min..z_max，默认 0
+    int32_t z_ground_pick;      // 地面抓取 Z，微步；z_min..z_max
+    int32_t z_tray;             // 盘内取放 Z，微步；z_min..z_max
+    int32_t z_ground_place;     // 靶环放置 Z，微步；z_min..z_max
     int32_t z_min;              // Z 最低软限位，微步；可为负
     int32_t z_max;              // Z 最高软限位，微步；1600..1600000
     uint16_t base_stow;         // 底座运输角，绝对角度 0~180
@@ -688,6 +689,7 @@ typedef enum {
     COMPETITION_ARM_STOW,
     COMPETITION_SOURCE_TRAVEL,
     COMPETITION_SOURCE_BRAKE,
+    COMPETITION_SOURCE_PREP,   /* 到站预备：底座 base_pick、Z 运输位，等稳定 */
     COMPETITION_SOURCE_IDENTIFY,
     COMPETITION_SOURCE_ALIGN,
     COMPETITION_SOURCE_PICK_LOAD,
@@ -783,12 +785,12 @@ const char *competition_error_name(competition_error_t error);
 
 | 字段 | 单位 | 默认值 | 合法范围 / 说明 |
 |---|---|---|---|
-| `manipulator.z_transport` | 微步 | 0 | **必须为 0**（运输位即零点） |
-| `manipulator.z_ground_pick` | 微步 | 96000 | 0 … `z_max` |
-| `manipulator.z_tray` | 微步 | 40000 | 0 … `z_max` |
-| `manipulator.z_ground_place` | 微步 | 96000 | 0 … `z_max` |
+| `manipulator.z_transport` | 微步 | 0 | `z_min` … `z_max`（运输高度，可示教成非 0） |
+| `manipulator.z_ground_pick` | 微步 | 96000 | `z_min` … `z_max` |
+| `manipulator.z_tray` | 微步 | 40000 | `z_min` … `z_max` |
+| `manipulator.z_ground_place` | 微步 | 96000 | `z_min` … `z_max` |
 | `manipulator.z_min` | 微步 | -160000 | -1600000 … < `z_max`，允许负值 |
-| `manipulator.z_max` | 微步 | 160000 | 1600 … 1600000 |
+| `manipulator.z_max` | 微步 | 160000 | -1600000 … 1600000，且 `z_max - z_min ≥ 1600`；把零点定在最高点时可为 0 |
 | `manipulator.base_stow` | ° | 90 | 0 … 180 |
 | `manipulator.base_pick` | ° | 0 | 0 … 180 |
 | `manipulator.base_tray` | ° | 180 | 0 … 180 |
@@ -800,17 +802,17 @@ const char *competition_error_name(competition_error_t error);
 | `manipulator.base_settle_ms` | ms | 700 | 0 … 5000 |
 | `manipulator.gripper_settle_ms` | ms | 300 | 0 … 5000 |
 | `manipulator.lift_speed_sps` | 微步/秒 | 6400 | 1600 … 10000 |
-| `material_target_cx` | px | 160 | 0 … 319（QVGA 宽 320） |
-| `material_target_cy` | px | 120 | 0 … 239（QVGA 高 240） |
-| `ring_target_cx` | px | 160 | 0 … 319 |
-| `ring_target_cy` | px | 120 | 0 … 239 |
-| `vision_tolerance_px` | px | 8 | 1 … 100 |
+| `material_target_cx` | px | 320 | 0 … 639（VGA 宽 640，也是 K230 准星 X） |
+| `material_target_cy` | px | 240 | 0 … 479（VGA 高 480，也是 K230 准星 Y） |
+| `ring_target_cx` | px | 320 | 0 … 639 |
+| `ring_target_cy` | px | 240 | 0 … 479 |
+| `vision_tolerance_px` | px | 8 | 1 … 100；同时作为 K230 准星方框半宽 |
 | `vision_min_confidence` | % | 10 | 0 … 100 |
-| `max_align_iterations` | 次 | 5 | 1 … 20 |
+| `max_align_iterations` | 次 | 5 | 1 … 20；保留字段，速度对位不再作为硬上限（24s 超时兜底） |
 | `vision_x_sign` | ±1 | 1 | 只能为 +1 或 -1 |
 | `vision_y_sign` | ±1 | 1 | 只能为 +1 或 -1 |
-| `align_nudge_mm` | mm | 3.0 | 1.0 … 50.0（<1mm 会四舍五入成 0 步） |
-| `align_speed_sps` | 微步/秒 | 3200 | 800 … 16000 |
+| `align_nudge_mm` | mm | 3.0 | 1.0 … 50.0；保留字段，速度对位不再使用 |
+| `align_speed_sps` | 微步/秒 | 3200 | 800 … 16000；对位最大轮速，换算成 `vx/vy` 上限 |
 | `tray_vision_speed` | ° | 86 | 60 … 89；反转自动 `180-该值`，全盘统一使用 |
 | `tray_vision_ms60` | ms | 900 | 100 … 5000；转 60° 时间，一格 120° = 2× |
 | `tray_vision_step_ms` | ms | 150 | 20 … 2000；单次视觉修正脉冲 |
@@ -850,13 +852,13 @@ const char *competition_error_name(competition_error_t error);
 | `ARM_STOW` | 收臂脚本完成 | `SOURCE_TRAVEL` |
 | `SOURCE_TRAVEL` | 横线事件（当前调试策略） | `DEBUG_PAUSE` |
 | `SOURCE_TRAVEL` | 横线事件（完整自动流程保留） | `SOURCE_BRAKE` |
-| `SOURCE_BRAKE` | 四轮速度归零 | `SOURCE_IDENTIFY` |
+| `SOURCE_BRAKE` | 四轮速度归零 | `SOURCE_PREP` |
+| `SOURCE_PREP` | 底座到 `base_pick`、Z 运输位且静止 + 稳定时间 | `SOURCE_IDENTIFY` |
 | `SOURCE_IDENTIFY` | 稳定颜色 + 置信度达标 | `SOURCE_ALIGN` |
-| `SOURCE_ALIGN` | 误差在容差内 | `SOURCE_PICK_LOAD` |
-| `SOURCE_PICK_LOAD` | 抓取装盘脚本完成 | `picked<3 → SOURCE_INDEX`，否则 `TARGET_TRAVEL` |
+| `SOURCE_ALIGN` | 按视觉误差设置底盘 `vx/vy`，进入准星/容差 | `SOURCE_PICK_LOAD` |
+| `SOURCE_PICK_LOAD` | 抓取装盘脚本完成 | `picked<3 → BLIND_MOVE(物料间距)→SOURCE_PREP`；`picked=3 → FINISHED` |
 | `SOURCE_INDEX` | ~~已取消~~：固定物料盘，不再转盘 | — |
-| `TARGET_TRAVEL` | 横线事件（当前调试策略） | `DEBUG_PAUSE` |
-| `TARGET_TRAVEL` | 横线事件（完整自动流程保留） | `TARGET_BRAKE` |
+| `TARGET_TRAVEL` | 保留；当前取料装盘流程不进入 | — |
 | `DEBUG_PAUSE`（物料站） | `competition_debug_execute()` | `SOURCE_PICK_LOAD` |
 | `DEBUG_PAUSE`（靶环站） | `competition_debug_execute()` | `TARGET_PLACE` |
 | `DEBUG_PAUSE` | 收到 `competition_debug_resume()`/`skip` 且跨线定步完成 | 回到暂停前的 `SOURCE_TRAVEL` / `TARGET_TRAVEL` |
@@ -867,6 +869,13 @@ const char *competition_error_name(competition_error_t error);
 | `TARGET_PLACE` | 放置脚本完成 | `placed<3 → TARGET_TRAVEL`，否则 `FINISHED` |
 | 任意 | 故障 / 超时 / `competition_abort()` | `ABORTED` |
 
+> 当前比赛只做“赛道取料 → 装盘”：第 3 个物料装盘完成后直接 `FINISHED`。
+> `TARGET_*` 与 `UNLOAD_AND_PLACE` 保留在代码中，但不会进入。
+>
+> `competition_pick_once()`（`cmd=pick_once`）是单次路径：不循迹/不盲走，
+> 从 `SOURCE_PREP → SOURCE_IDENTIFY → SOURCE_ALIGN → SOURCE_PICK_LOAD → FINISHED`，
+> 抓完当前车前 1 个物料即结束。
+
 #### 4.12.3.1 调试暂停（逢横线即停）
 
 - 触发：`station_detector_update()` 返回 true → `chassis_stop()` → `DEBUG_PAUSE`，
@@ -876,8 +885,8 @@ const char *competition_error_name(competition_error_t error);
   `tray_next / tray_to / tray_zero`；其余手动接口仍返回 409。
 - **执行**：`competition_debug_execute()` 要求暂停中、未跨线、四轮与升降静止、
   物料盘空闲；物料站进入 `SOURCE_PICK_LOAD`，靶环站进入 `TARGET_PLACE`。
-  动作脚本完成后自动继续：物料站先 `SOURCE_INDEX` 再回 `SOURCE_TRAVEL`；
-  靶环站回 `TARGET_TRAVEL`；3 抓/3 放后分别转段或 `FINISHED`。
+  动作脚本完成后自动继续：物料站 `picked<3` 时盲走到下一料，`picked=3` 时
+  `FINISHED`；靶环站分支保留但当前流程不进入。
 - **跳过**：`competition_debug_resume()`（别名 `skip`）只置位请求；比赛任务等
   四轮停稳后调用 `chassis_start_translation(0, +96mm, 2400)`，前移
   `DEBUG_RESUME_CROSS_STEPS`（默认 1500 微步）跨线。完成后回到暂停前的循迹状态，
@@ -911,7 +920,8 @@ const char *competition_error_name(competition_error_t error);
 - `competition_confirm_config()`：运行中或配置非法时拒绝；否则置 `config_confirmed=true`
   并重新应用配置。
 - `competition_set_z_zero()`：要求未运行且 `chassis_lift_idle()`；把 `AXIS_LIFT`
-  位置写 0 并置 `z_zero_valid=true`。
+  位置写 0、`z_transport` 归零（该按钮语义即“当前位置 = 运输高度”），
+  同步平移 `z_min/z_max` 并置 `z_zero_valid=true`。
 - `competition_auto_active()`：等价于 `running`，HTTP 层用它拦截手动执行器命令。
 - `competition_get_status()` / `get_config()`：带 50ms 超时的快照拷贝。
 - `competition_state_name()` / `competition_error_name()`：返回静态字符串，可直接放进 JSON。
@@ -964,9 +974,9 @@ LU9685 离线时 `/api/servo` 返回 400；自动比赛运行中，手动执行�
 | `/api/estop/clear` | — | 解除急停锁存 |
 | `/settings` | `save=1` | 立即保存调参到 NVS（平时约 2s 自动保存） |
 | `/api/competition` | — | 比赛状态 JSON（见 4.14.2） |
-| `/api/competition/cmd` | `cmd=start\|abort\|resume\|skip\|execute\|z_zero\|z_set_min\|z_set_max\|z_reset\|confirm\|gripper_open\|gripper_close\|gripper_zero\|gripper_reset\|tray_angles\|debug\|vision\|odom_reset`（也接受 `action=` 别名）；`debug` 需 `on=0\|1`；`tray_angles` 可带 `tray0/tray1/tray2` | `z_set_min/max` 记录当前 Z 为上下限，动作 Z 超出时自动夹紧；`z_reset`/`gripper_reset` 恢复默认标定；`tray_angles` 保存固定物料盘槽位角度 |
+| `/api/competition/cmd` | `cmd=start\|pick_once\|abort\|resume\|skip\|execute\|z_zero\|z_set_min\|z_set_max\|z_reset\|confirm\|gripper_open\|gripper_close\|gripper_zero\|gripper_reset\|tray_angles\|reticle\|debug\|vision\|odom_reset`（也接受 `action=` 别名）；`debug` 需 `on=0\|1`；`tray_angles` 可带 `tray0/tray1/tray2`；`reticle` 可带 `x/y/size/save` | `pick_once` 假设车已在物料前，自动 0°→识别→对位→抓取一个后结束；`z_set_min/max` 记录当前 Z 为上下限，动作 Z 超出时自动夹紧；`z_reset`/`gripper_reset` 恢复默认标定；`tray_angles` 保存固定物料盘槽位角度；`reticle` 实时设置 K230 准星（`save=0` 只改内存，默认写 Flash） |
 | `/api/competition/config` | 见 4.12.1 的字段名；`confirm=1` 同时确认 | 保存/确认标定（自动写 Flash） |
-| `/api/competition/teach` | `step=bstow\|bpick\|bplace\|gopen\|gclose\|zpick\|ztray\|zplace` | 记录当前底座/夹爪角度或 Z 位置到该步骤并写 Flash |
+| `/api/competition/teach` | `step=bstow\|bpick\|btray\|bplace\|tray0\|tray1\|tray2\|gopen\|gclose\|gzmin\|ztrans\|zpick\|ztray\|zplace`；可选 `mode=delta&ddeg=±角度` 或 `mode=delta&dsteps=±微步` | 记录当前底座/夹爪角度或 Z 位置并写 Flash；`delta` 模式在当前值上加减（正=上升/角度增大）。缓动中的舵机或运动中的升降会被拒绝 |
 | `/favicon.ico` | — | 204 |
 
 说明：
@@ -1178,7 +1188,12 @@ A5 5A | ver(0x01) | type | seq | len | payload[len] | CRC8
 | `0x01` | COMMAND | ESP32 → K230 | 1 字节模式：0 IDLE / 1 MATERIAL / 2 RING / 3 TRAY |
 | `0x02` | HEARTBEAT | 双向 | 空；**500ms** |
 | `0x03` | ACK | K230 → ESP32 | `command_seq, current_mode`（2 字节） |
+| `0x04` | TARGET | ESP32 → K230 | 6 字节：x/y/region 各 uint16 小端 |
 | `0x10` | DETECTION | K230 → ESP32 | 11 字节，见下；**80ms（12.5Hz）** |
+
+TARGET 用于网页实时调整 K230 准星：`x,y` 是画面坐标，`region` 是方框半宽。
+K230 在准星方框内判定 ALIGNED，并在 DETECTION 的 flags bit2 上报；ESP 心跳每
+500ms 重发一次，避免 K230 复位后目标丢失。
 
 DETECTION payload：
 
@@ -1186,7 +1201,7 @@ DETECTION payload：
 |---|---|
 | 0 | `mode`（0~3） |
 | 1 | `color`（0 未知 / 1 红 / 2 绿 / 3 蓝） |
-| 2 | `flags`：bit0 detected，bit1 stable |
+| 2 | `flags`：bit0 detected，bit1 stable，bit2 inside（物料中心在准星方框内） |
 | 3~4 | `cx` 小端 16 位 |
 | 5~6 | `cy` 小端 16 位 |
 | 7~8 | `area` 小端 16 位 |

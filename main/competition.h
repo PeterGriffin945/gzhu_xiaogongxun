@@ -17,6 +17,7 @@ typedef enum {
     COMPETITION_ARM_STOW,
     COMPETITION_SOURCE_TRAVEL,
     COMPETITION_SOURCE_BRAKE,
+    COMPETITION_SOURCE_PREP,   /* 到站预备：底座转 base_pick、Z 回运输位，等稳定 */
     COMPETITION_SOURCE_IDENTIFY,
     COMPETITION_SOURCE_ALIGN,
     COMPETITION_SOURCE_PICK_LOAD,
@@ -112,6 +113,8 @@ typedef struct {
 
 esp_err_t competition_init(void);
 esp_err_t competition_start(void);
+/** 一键抓取：车已停在物料前时，自动 0°→视觉对位→抓取装盘一个物料后结束。 */
+esp_err_t competition_pick_once(void);
 void competition_abort(competition_error_t error);
 
 /**

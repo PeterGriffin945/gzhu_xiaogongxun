@@ -47,7 +47,7 @@ helloworld/
     ├── safety.h / .c           # 全局急停锁存 / 解除
     ├── wifi_sta.h / .c         # Wi-Fi STA + 断线重连 + AP 兜底热点 + 断开原因日志
     ├── web_server.h / .c       # HTTP API
-    └── web_page.h              # 内嵌单页 HTML/JS 控制台（含比赛卡片）
+    └── web_page.h              # 内嵌单页 HTML/JS 控制台（含取料装盘与标定卡片）
 ```
 
 ---
@@ -140,12 +140,18 @@ CRC8 参数：多项式 **0x07**、初值 0、无反射、xorout 0；覆盖 **�
 | `0x01` | COMMAND | ESP32 → K230 | 1 字节模式：0 IDLE / 1 MATERIAL / 2 RING / 3 TRAY |
 | `0x02` | HEARTBEAT | 双向 | 空，**500ms** 周期 |
 | `0x03` | ACK | K230 → ESP32 | `command_seq, current_mode` |
+| `0x04` | TARGET | ESP32 → K230 | 6 字节：`x_lo,x_hi, y_lo,y_hi, region_lo,region_hi`（uint16 小端） |
 | `0x10` | DETECTION | K230 → ESP32 | 11 字节，见下 |
+
+TARGET 由网页 `mcx/mcy/tol` 下发：K230 把准星画在 `(x,y)`，方框半宽为 `region`；
+物料中心落在方框内时 DETECTION 的 flags bit2 置 1。ESP 心跳每 500ms 重发一次 TARGET，
+K230 复位后也能自动同步。
 
 DETECTION 的 11 字节布局：
 
 ```
 mode, color, flags, cx_lo, cx_hi, cy_lo, cy_hi, area_lo, area_hi, confidence, reserved
+flags: bit0=detected, bit1=stable, bit2=inside（物料中心在准星区域）
 ```
 
 - 坐标与面积均为小端 16 位；`flags` bit0 = detected，bit1 = stable。
@@ -160,33 +166,43 @@ mode, color, flags, cx_lo, cx_hi, cy_lo, cy_hi, area_lo, area_hi, confidence, re
 | 文件 | 用途 |
 |---|---|
 | `k230/main.py` | 工程默认视觉节点：模式状态屏幕、心跳、检测上报 |
-| `k230/servo_align.py` | **DNK230D 专用**：按官方例程用 `Sensor(VGA)` + `Display.ST7701 640×480`；FPIOA 将 GPIO40/41 映射为 UART1；保留"最大色块 + 准星 + dx/dy"，含 MATERIAL/RING ROI、命令/ACK/心跳/80ms 上报 |
+| `k230/servo_align.py` | **DNK230D 专用**：按官方例程用 `Sensor(VGA)` + `Display.ST7701 640×480`；FPIOA 将 GPIO40/41 映射为 UART1；含 MATERIAL/RING ROI、命令/ACK/心跳/80ms 上报；**现场 LAB 阈值、ROI、面积阈值都集中在文件顶部“现场参数”区** |
 | `k230/from_Gemini.py` | 原始参考脚本，CRC 覆盖范围与串口均未适配，**不要直接用于比赛** |
 
 `servo_align.py` 是 **正点原子 DNK230D 专用版**（ST7701 640×480 + UART1 GPIO40/41），
 与 `main.py` 任选其一运行，二者不会同时运行。
 
+**识别过滤**（文件顶部可调）：`MATERIAL_COLORS` 限定只接受红/绿/蓝；
+`MATERIAL_MAX_ASPECT` / `MATERIAL_MIN_FILL` 排除背景细线和低填充色块；
+`MATERIAL_MAX_AREA` 排除过大的背景色块；默认 `PICK_BY_DISTANCE=True`
+选离准星最近的合法色块，而不是全图最大色块。若物料盘仍被误识别，
+把它对应的颜色从 `MATERIAL_COLORS` 删掉，或缩小 `MATERIAL_ROI`。
+
 ---
 
-## 3. 自动比赛流程（三取三放）
+## 3. 自动比赛流程（赛道取料装盘）
 
 ### 3.0 比赛策略：横线 → 盲走 → 视觉抓取（全自动）
 
 `main/competition.c` 顶部 `COMPETITION_AUTO_MODE = 1`，比赛全程无人：
 
 1. 循迹检测到物料站横线 → 停车（BRAKE）→ 按 `source_enter_mm` **盲走**到第一个物料进入相机视野。
-2. K230 识别颜色 → 按 aim 比例平移对位 → 底座/升降/夹爪完成抓取并装盘。
-3. 固定物料盘：第 n 个物料放到 `tray_angles[n]`（默认 96/140/180°）对应的槽位。
+2. **到站预备（PREP）**：底座从 90° 转到赛道取料位 `base_pick`（当前为 **0°**），
+   Z 保持运输位；等底座缓动完成和稳定时间后再开识别。
+3. K230 识别颜色 → 按像素误差用遥控同款 `vx/vy` 速度控制平移对位 →
+   底座/升降/夹爪完成抓取并装盘。
+4. 固定物料盘：第 n 个物料放到 `tray_angles[n]`（默认 96/140/180°）对应的槽位。
    不再有 CH4 转盘或 K230 视觉分度；装盘脚本直接把底座转到该角度，到 Z 位置松开夹爪。
    放完后按 `source_step_mm` 盲走到下一个物料，重复直到 3 个抓完。
-4. 抓完 3 个：按 `source_exit_mm`（通常为负）盲走回黑线 → 恢复循迹驶向靶环区。
-5. 靶环站横线 → 停车 → 按 `target_enter_mm` 盲走到第一个靶环 → 识别颜色 → 对位 →
-   按颜色找到对应槽位，底座转到该 `tray_angles[slot]` 取料，再转到靶环放置。
-6. 按 `target_step_mm` 盲走到下一个靶环，重复 3 个 → `FINISHED`。
-7. 全自动下丢线 3s、视觉超时、动作超时、K230 离线都会安全中止。
+5. 第 3 个物料装盘完成后直接 `FINISHED`，不再回黑线、不再前往靶环区。
+6. 全自动下丢线 3s、视觉超时、动作超时、K230 离线都会安全中止。
 
-盲走距离在网页比赛卡片的
-“物料：横线→首料 / 物料间距 / 抓完回线 / 靶环：横线→首环 / 靶环间距”中标定，
+> 靶环状态（`TARGET_*`）与 `UNLOAD_AND_PLACE` 脚本仍保留在代码中，但当前流程
+> 抓满 3 个即结束，不会进入；`source_exit_mm`、`target_*`、`base_place`、
+> `z_ground_place` 当前不再使用。
+
+盲走距离在网页“标定流程 · 补充 · 底盘距离”的
+“物料：横线→首料 / 物料间距”中标定，
 标定完点 **“一键保存全部（标定 + 调参到 Flash）”** 写入 NVS。
 
 需要人工调试时，把 `COMPETITION_AUTO_MODE` 改成 `0` 重新编译，即回到
@@ -194,16 +210,15 @@ mode, color, flags, cx_lo, cx_hi, cy_lo, cy_hi, area_lo, area_hi, confidence, re
 
 ### 3.0.1 调试模式（网页运行时切换）
 
-比赛卡片顶部有 **“比赛模式（全自动）” / “调试模式（人工）”** 两个按钮，运行前切换：
+“取料装盘”卡片的“人工调试”折叠区有 **“全自动” / “人工调试”** 两个按钮，运行前切换：
 
 1. 调试模式下循迹到横线会停车（`DEBUG_PAUSE`），不会自动盲走或识别。
 2. 卡片显示 **里程 X/Y（mm）**；在横线处点“**里程清零**”，用方向键手动开到物料，
-   Y 就是 `senter`；继续开到下一个物料，差值就是 `sstep`；靶环侧同理。
-3. 点“**开启 K230 识别**”按站点切 MATERIAL/RING，网页 `aim` 会提示方向和厘米数；
-   人工对准后点“**执行抓取/放置**”。抓取时记录颜色，放置时按颜色自动选盘位。
-4. 调试模式不会自动回线：抓完 3 个后人工把车开回黑线，点“**跳过本站 / 恢复循迹**”
-   继续循迹去靶环区。
-5. 所有标定填好后点“**一键保存全部（标定 + 调参到 Flash）**”。
+   Y 就是 `senter`；继续开到下一个物料，差值就是 `sstep`。
+3. 点“**开启 K230 识别**”切到 MATERIAL，网页 `aim` 会提示方向和厘米数；
+   人工对准后点“**执行抓取**”。
+4. 调试模式不会自动回线：抓完第 3 个后流程直接结束，不再前往靶环区。
+5. 所有标定填好后点“**保存全部标定**”。
 
 正式比赛前切回“比赛模式”，启动后全程无人。
 
@@ -211,14 +226,14 @@ mode, color, flags, cx_lo, cx_hi, cy_lo, cy_hi, area_lo, area_hi, confidence, re
 
 ```
 MANUAL → ARM_STOW → SOURCE_TRAVEL → SOURCE_BRAKE
-      → BLIND_MOVE(横线→首料) → SOURCE_IDENTIFY → SOURCE_ALIGN → SOURCE_PICK_LOAD
-      → SOURCE_INDEX → BLIND_MOVE(物料间距) → SOURCE_IDENTIFY → …（共 3 个）
-      → BLIND_MOVE(抓完回线) → SOURCE_TRAVEL（去靶环区）
-      → TARGET_BRAKE → BLIND_MOVE(横线→首环) → TARGET_IDENTIFY → TARGET_ALIGN
-      → TARGET_SELECT → TARGET_PLACE
-      → BLIND_MOVE(靶环间距) → TARGET_IDENTIFY → …（共 3 个）→ FINISHED
+      → BLIND_MOVE(横线→首料) → SOURCE_PREP(底座 0°, Z 工位上)
+      → SOURCE_IDENTIFY → SOURCE_ALIGN → SOURCE_PICK_LOAD
+      → BLIND_MOVE(物料间距) → SOURCE_PREP → SOURCE_IDENTIFY → …（共 3 个）
+      → FINISHED
 任意故障 / 超时 / 手动中止 → ABORTED
 ```
+
+`TARGET_*` 与 `UNLOAD_AND_PLACE` 仍保留，但当前流程不会进入。
 
 | 状态 | 行为 |
 |---|---|
@@ -226,11 +241,12 @@ MANUAL → ARM_STOW → SOURCE_TRAVEL → SOURCE_BRAKE
 | `ARM_STOW` | 收臂脚本：张开夹爪 → Z 回运输位 → 底座回运输角 |
 | `SOURCE_TRAVEL` | 切循迹模式驶向物料区；横线触发后停车，交给 BRAKE |
 | `SOURCE_BRAKE` | 等待四轮速度归零，然后按 `source_enter_mm` 盲走到首料 |
+| `SOURCE_PREP` | 底座转到 `base_pick`（0°）、Z 保持运输位；等缓动/稳定后再识别 |
 | `SOURCE_IDENTIFY` | K230 进入 MATERIAL 模式，等待稳定颜色与置信度达标 |
-| `SOURCE_ALIGN` | 按视觉误差做短距开环平移，直到落在容差内或达到最大次数 |
+| `SOURCE_ALIGN` | 按视觉误差给底盘 `vx/vy` 速度，视觉每帧修正，直到进入准星/容差 |
 | `SOURCE_PICK_LOAD` | 执行"地面抓取 → 装入盘内 → 回运输位"动作脚本 |
 | `SOURCE_INDEX` | ~~已取消~~：固定物料盘不再分度 |
-| `TARGET_TRAVEL` | 循迹驶向靶环区；横线触发后停车 |
+| `TARGET_TRAVEL` | 保留；当前取料装盘流程不进入 |
 | `BLIND_MOVE` | 按标定距离定步盲走（离开/返回黑线、物料或靶环间距） |
 | `DEBUG_PAUSE` | 仅 `COMPETITION_AUTO_MODE=0` 调试：人工对位后执行/跳过 |
 | `TARGET_BRAKE` | 停车后按 `target_enter_mm` 盲走到首环 |
@@ -238,7 +254,7 @@ MANUAL → ARM_STOW → SOURCE_TRAVEL → SOURCE_BRAKE
 | `TARGET_ALIGN` | 按靶环基准做视觉对位 |
 | `TARGET_SELECT` | 按颜色找到固定物料盘槽位，底座转到对应 `tray_angles[slot]` |
 | `TARGET_PLACE` | 放置动作；随后按 `target_step_mm` 盲走到下一个靶环 |
-| `FINISHED` | 已放满 3 个，正常结束 |
+| `FINISHED` | 已装盘 3 个，正常结束 |
 | `ABORTED` | 任意故障、超时或手动中止 |
 
 ### 3.2 启动前置条件（`competition_start()` 逐项检查）
@@ -357,7 +373,7 @@ RR = vy + vx + k·ω      RF = vy - vx + k·ω
 LF = vy + vx - k·ω      LR = vy - vx - k·ω      k = (轴距 + 轮距) / 2
 ```
 
-自动比赛的机械/视觉标定不在 `app_config.h`，而在网页比赛卡片或
+自动比赛的机械/视觉标定不在 `app_config.h`，而在网页“标定流程”卡片或
 `/api/competition/config` 中设置；默认值只是占位，必须按实车实测。
 开环升降约 **1 微步 ≈ 0.064mm**（3200 微步/圈，丝杆导程需按实车确认；
 整步标定的 Z 值 ×16 即为微步值）。
@@ -407,9 +423,9 @@ idf.py -p COM18 flash monitor
    - 8 路电压条、阈值线、黑白判定
    - 底盘/升降 EN 状态、四种轮速、采样序号、升降位置 `zpos`
    - 舵机当前角度、Wi-Fi 状态
-6. 比赛卡片每 **200ms** 轮询 `/api/competition`，显示状态机、已装/已放、
+6. “取料装盘”卡片每 **200ms** 轮询 `/api/competition`，显示状态机、已装盘数量、
    Z 与盘位零点有效性、K230 在线/模式、视觉坐标与置信度。
-7. 识别到物料时，比赛卡片会用文字提示**该往哪边移动多少**，例如
+7. 识别到物料时，“取料装盘”卡片会用文字提示**该往哪边移动多少**，例如
    `物料：红色 · 需向右 1.2 cm、向前 0.6 cm · 偏差 40,-20 px`；
    进入容差后显示 `已对准，可以抓取`。像素→毫米比例由
    `app_config.h` 的 `VISION_MM_PER_PX`（默认 0.30 mm/px）标定，
@@ -436,53 +452,64 @@ idf.py -p COM18 flash monitor
 - **夹爪零位标定**：上电/重新装配后，先用 CH8 滑块把夹爪带到机械闭爪位置，
   点“把当前角度设为闭爪零位（下限）”；网页会显示“闭合方向：角度减小/增大”，
   按提示把 gclose 调到零位附近。零位写入 NVS，掉电保留。
-- **夹爪开合角度示教**：把夹爪拖到实际张开位置，点“记录为张开角度”；
-  拖到实际夹紧物料的位置，点“记录为夹紧角度”。两个角度立即写入 Flash，
-  自动抓取/放置流程直接使用。调乱了可点
-  **“恢复默认夹爪标定（120/60/0）”** 一键恢复。
-- **固定物料盘**：物料盘固定在车架上，不再有 CH4 转盘和 K230 视觉分度。
-  在机械臂卡片填写 **槽0/槽1/槽2 对应的底座角度**（默认 **96/140/180°**），
-  点“保存物料盘槽位角度”。旁边三个 **“转到槽0/1/2”** 按钮可直接让底座
-  慢速转到对应角度；放料时底座同样转到该角度，到 `ztray` 松开夹爪。
-- **升降单次点动**：网页可按指定微步数单步上升/下降（默认 500 微步），
-  不再按住连续走；限位与速度仍由 `z_min/z_max` 和升降速度控制。
+- **夹爪开合角度**：在“标定流程 ③ 夹爪”里，填目标角度 → **确认执行** →
+  到位后 **确定保存**；张开/夹紧各做一次，立即写入 Flash。调乱了可点
+  **“恢复默认夹爪标定（120/60/0）”**。
+- **物料盘 1/2/3 号**：在“标定流程 ⑤ 物料盘”里，填目标角度 → 确认执行 →
+  到位后确定保存；三个角度分别做一次。
+  ⚠ 三个角度必须不同，且不能等于赛道取料位 0°。
+- **升降点动**：网页可按指定微步数单步上升/下降（默认 500 微步），
+  限位与速度仍由 `z_min/z_max` 和升降速度控制。
 - **阈值 4.00~5.00V（步进 0.01V）/ 极性 / PID / 加速度**：实时生效。
 - **参数保存**：PID、阈值、极性、探头顺序、加速度、底盘/升降速度与
   中位校准修改后约 **2 秒自动写入 NVS**；也可点 PID 卡片里的“立即保存到 Flash”。
-  **机械臂/舵机标定**（底座各动作角、夹爪开/合、每一步 Z 高度、横线参数）
-  在“保存并确认本次标定”时整体写入 Flash，上电自动恢复。
-- **示教保存**：手动把底座/升降摆到目标位置后，在比赛卡片选择“示教步骤”
-  并点 **“保存当前姿态到该步骤”**，程序读取当前底座角度/Z 步数写入对应动作
-  并立即存 Flash；夹爪同样可以示教张开/夹紧角度。
+  **机械臂/舵机标定**（工位上/下/中、底座角、夹爪开/合、物料盘角度）
+  由“保存全部标定”整体确认并写 Flash，上电自动恢复。
+- **标定流程（新排版）**：网页上方四张卡：
+  - **取料装盘**：启动/中止、已装进度、执行顺序流程图、视觉提示；
+    **“⚡ 一键应用标定”** 会保存并确认标定、保存调参、切全自动、
+    把当前最高点设为 Z 零点（**不启动**）；
+    **“⚡ 一键抓取（单个物料）”** 假设车已停在物料前，自动：
+    收臂到 90°/Z 最高 → 底座 0° → K230 识别 → 用遥控同款 `vx/vy`
+    速度对位 → 下降到工位下 → 张开夹爪 → 夹紧 → 装盘 → 回 90°/Z 最高，
+    只抓 1 个。需要底盘/升降 EN、标定确认、Z 零点、K230 在线；底盘只在
+    `SOURCE_ALIGN` 阶段平滑平移，卡在 `SOURCE_IDENTIFY` 说明没识别到物料；
+    “人工调试”折叠区放模式切换、里程、K230 识别、执行/跳过。
+  - **标定流程**：按 1~14 的流程顺序排成竖向流程图。Z 行填**点动步数**后点
+    **▲上升 / ▼下降**（回车=上升、填负数回车=下降）；舵机行填**目标角度**后
+    回车或点“确认执行”。到位后点“确定保存”写入该项（立即写 Flash）。
+    视觉区可调 K230 准星 X/Y 与区域半宽；点 **“进入准星调节模式”** 后，
+    **A/D 左右、W/S 上下、Q/E 大小、Esc 退出**，K230 屏幕实时显示移动和缩放。
+  - **参数汇总**：把已保存的工位上/下/中、底座角、物料盘角、夹爪角、底盘距离、
+    视觉/高级参数、当前位姿和位姿记录列成可复制的文本。
+  - **手动调试 / 位姿记录**：底座/夹爪角度和 Z 点动集中在一个卡片；
+    **“一键回零”**先把 Z 升到工位上，再转底座 90°；
+    **“记录当前位姿”**保存底座/夹爪/Z 到列表，标定“确定保存”也会自动追加；
+    列表同步到参数汇总。位姿记录保存在浏览器 localStorage，换浏览器或清缓存会丢。
 
-### 7.1 比赛卡片使用顺序
+### 7.1 标定流程使用顺序
 
 1. **机械低速点动**：确认升降、底座、夹爪方向正确。
-2. **标定**：展开"动作、视觉、分度与横线标定"，填写实测 Z 步数、底座角度、
-   夹爪张开/夹紧角度、视觉基准与容差、盘位速度角/时间、横线检测参数，
-   点 **“保存并确认本次标定”**（等价 `/api/competition/config?confirm=1`）。
-   底座是 **MG996R 180° 位置舵机**：`bstow/bpick/btray/bplace` 填 **0~180° 真实角度**，
-   可用滑块或示教保存。
-   夹爪也是**位置舵机**：`gopen/gclose` 填张开/夹紧**真实角度**
-   （默认 120/60）；方向反了就对调这两个值。`gzmin` 是闭爪零位下限，
-   可点 CH8 卡片的“把当前角度设为闭爪零位”自动填入。
-   **固定物料盘 3 槽**：在机械臂卡片填 `tray0/tray1/tray2`（默认 96/140/180°），
-   点“保存物料盘槽位角度”；物料盘固定在车架上，不再转动。
-3. **Z 零点与上下限**：把升降停在运输安全位，点“设当前 Z 为运输零点”；
-   再下降到机械最低点，点“把当前设为升降最低点”；升到机械最高点，
-   点“把当前设为升降最高点”。上电默认 `z_min` 为负，允许先向下点动。
-   **上下限优先级最高**：如果动作 Z（zpick/ztray/zplace）超出限位，会自动夹紧到
-   限位内并提示“动作 Z 已按限位夹紧”。调乱了可点
-   **“恢复默认 Z 标定（限位 + 动作高度）”** 一键恢复。
-4. **底座基准**：人工把机械臂底座摆到运输角（`bstow`），启动时程序会把它声明
-   为底座角度基准。
-5. **打开 EN**：底盘与升降 EN 都打开。
-6. **启动**：点 **“▶ 启动三取三放”**，状态从 `MANUAL` 进入 `ARM_STOW`。
-7. **急停**：任何时候点 **“■ 急停（全部停止）”**（`/api/estop`）——
-   立即清空步进脉冲、停止底盘/升降、取消舵机缓动、中止比赛并锁存；
-   此时所有运动接口返回 423。确认安全后点 **“✔ 解除急停”**（`/api/estop/clear`）
-   恢复控制。急停会作废 Z 零点，自动流程需重新执行第 3~4 步。
-   “■ 全局中止”仍是平缓停车 + 中止比赛，不锁存。
+2. **步骤 1 工位上**：Z 行填步数 → 点 **▲上升** 到最高点 → 确定保存；
+   再点“把当前设为工位上 / 零点”，点“设为最高点”。
+   工位上为 0，之后向下动作都是负数。
+3. **步骤 2 0°**：底座行填 0 → 回车/确认执行 → 等缓动到位 → 确定保存。
+4. **步骤 3 工位下**：Z 行填步数 → 点 **▼下降** 到刚好夹料 → 确定保存；
+   再点“把当前设为工位下 / 最低点”。
+5. **步骤 4/5 夹爪**：张开、夹紧各一次：填角度 → 回车/确认执行 → 确定保存；
+   需要时点“把当前设为闭爪零位（下限）”。
+6. **步骤 6 升回工位上**：Z 行填步数 → ▲上升（纯移动，不保存）。
+7. **步骤 7 物料盘 1 号**：填角度 → 执行 → 确定保存。
+8. **步骤 8 工位中**：Z 行填步数 → ▼下降 → 确定保存。
+9. **步骤 9~13**：松开 → 升回工位上 → 盘 2 号 → 升回 → 盘 3 号 → 升回；
+   盘 2/3 的角度分别确定保存。
+10. **步骤 14 收臂位 90°**：填 90 → 执行 → 确定保存。
+11. **补充 · 底盘距离 / 视觉定位 / 高级参数**：按实测填值。
+12. **保存全部标定**：点页面最下方按钮，等价 `/api/competition/config?confirm=1`。
+13. **打开 EN → 启动**：底盘与升降 EN 都打开，点“▶ 启动取料装盘（3 个）”。
+14. **急停**：任何时候点“■ 急停（全部停止）”（`/api/estop`）；
+    急停会作废 Z 零点，需重新标定步骤 1~3。
+    “■ 全局中止”是平缓停车 + 中止比赛，不锁存。
 
 > 自动比赛运行期间，手动运动/舵机/调速/标定接口会返回 **409 Conflict**；
 > `start / abort / z_zero / confirm` 不受此限制。
@@ -511,9 +538,9 @@ idf.py -p COM18 flash monitor
 | `/api/estop/clear` | — | 解除急停锁存，恢复手动控制 |
 | `/settings` | `save=1` | 立即把 PID/阈值/速度/舵机校准写入 NVS（平时约 2s 自动保存） |
 | `/api/competition` | — | 比赛状态 JSON（状态机、零点、K230、视觉、标定） |
-| `/api/competition/cmd` | `cmd=start\|abort\|resume\|skip\|execute\|z_zero\|z_set_min\|z_set_max\|z_reset\|confirm\|gripper_open\|gripper_close\|gripper_zero\|gripper_reset\|tray_angles`（也接受 `action=` 别名）；`tray_angles` 可带 `tray0/tray1/tray2` | `z_set_min/max` 把当前 Z 记为上下限（动作 Z 超出会自动夹紧）；`z_reset`/`gripper_reset` 恢复默认标定；`tray_angles` 保存固定物料盘槽位角度 |
-| `/api/competition/config` | `zpick ztray zplace zmin zmax bstow bpick bplace gopen gclose gzmin tray0 tray1 tray2 bms gms lsps mcx mcy rcx rcy tol minconf maxiter xsign ysign nudge asps senter sstep sexit tenter tstep sblack sconfirm sclear srearm sinterval`，可选 `confirm=1` | 保存标定并可选确认（自动写 Flash） |
-| `/api/competition/teach` | `step=bstow\|bpick\|btray\|bplace\|gopen\|gclose\|zpick\|ztray\|zplace` | 把当前底座/夹爪角度或升降位置记录到该步骤并写 Flash |
+| `/api/competition/cmd` | `cmd=start\|pick_once\|abort\|resume\|skip\|execute\|z_zero\|z_set_min\|z_set_max\|z_reset\|confirm\|gripper_open\|gripper_close\|gripper_zero\|gripper_reset\|tray_angles\|reticle`（也接受 `action=` 别名）；`tray_angles` 可带 `tray0/tray1/tray2`；`reticle` 可带 `x/y/size/save` | `pick_once` 假设车已在物料前，自动 0°→识别→对位→抓取一个后结束；`z_set_min/max` 把当前 Z 记为上下限（动作 Z 超出会自动夹紧）；`z_reset`/`gripper_reset` 恢复默认标定；`tray_angles` 保存固定物料盘槽位角度；`reticle` 实时设置 K230 准星（`save=0` 只改内存，适合 A/D 连续微调；默认写 Flash） |
+| `/api/competition/config` | `ztrans zpick ztray zplace zmin zmax bstow bpick bplace gopen gclose gzmin tray0 tray1 tray2 bms gms lsps mcx mcy rcx rcy tol minconf maxiter xsign ysign nudge asps senter sstep sexit tenter tstep sblack sconfirm sclear srearm sinterval`，可选 `confirm=1` | 保存标定并可选确认（自动写 Flash） |
+| `/api/competition/teach` | `step=bstow\|bpick\|btray\|bplace\|tray0\|tray1\|tray2\|gopen\|gclose\|gzmin\|ztrans\|zpick\|ztray\|zplace`；可选 `mode=delta&ddeg=±角度` 或 `mode=delta&dsteps=±微步` | 把当前底座/夹爪角度或升降位置记录到该步骤并写 Flash；网页标定使用默认的绝对模式 |
 
 示例：
 
@@ -549,8 +576,8 @@ curl "http://192.168.1.23/api/stop"
 6. **工位横线检测**：先用网页观察 8 路黑白判定，确认整条横线能让至少
    `sblack` 路（默认 6）同时变黑，且左右半区都有黑探头；再调 `sconfirm`、
    `srearm`、`sinterval`，避免普通弯道误触发。
-7. **视觉对位**：先让 K230 屏幕显示稳定颜色与坐标，再调基准 `mcx/mcy`、`rcx/rcy`；
-   `align_nudge_mm` 不要小于 1mm（否则四舍五入成 0 步直接判失败），
+7. **视觉对位**：先让 K230 屏幕显示稳定颜色与坐标，再调准星 X/Y/区域；
+   对位用与手动遥控相同的 `vx/vy` 速度控制，`align_speed_sps` 决定最大轮速，
    `xsign/ysign` 用于修正装车方向。
 8. **比赛前**：确认 K230 `DEBUG_UART_LOG=False`、两路 EN 打开、所有执行器静止、
    Z 与盘位零点有效、标定已确认；启动后不要再用手机发手动指令。

@@ -25,7 +25,8 @@ static const manipulator_action_t s_stow_script[] = {
     ACTION_GRIPPER_OPEN, ACTION_Z_TRANSPORT, ACTION_BASE_STOW,
 };
 static const manipulator_action_t s_pick_load_script[] = {
-    ACTION_GRIPPER_OPEN, ACTION_BASE_PICK, ACTION_Z_GROUND_PICK,
+    /* 视觉对位完成后：先转到 0°、下降到工位下，再张开夹爪、夹紧 */
+    ACTION_BASE_PICK, ACTION_Z_GROUND_PICK, ACTION_GRIPPER_OPEN,
     ACTION_GRIPPER_CLOSED, ACTION_Z_TRANSPORT, ACTION_BASE_TRAY,
     ACTION_Z_TRAY, ACTION_GRIPPER_OPEN, ACTION_Z_TRANSPORT, ACTION_BASE_STOW,
 };

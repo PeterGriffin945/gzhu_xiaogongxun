@@ -22,6 +22,10 @@ static vision_result_t s_result;
 static k230_link_status_t s_status;
 static uint8_t s_tx_seq;
 static bool s_driver_ready;
+/* K230 准星：默认画面中心；ESP 配置/网页会覆盖，心跳时周期重发 */
+static uint16_t s_target_x = 320;
+static uint16_t s_target_y = 240;
+static uint16_t s_target_region = 20;
 
 static int64_t now_ms(void)
 {
@@ -72,6 +76,7 @@ static void handle_detection(const vision_frame_t *frame, int64_t received_ms)
         .color = (vision_color_t)frame->payload[1],
         .detected = (frame->payload[2] & 0x01) != 0,
         .stable = (frame->payload[2] & 0x02) != 0,
+        .inside = (frame->payload[2] & 0x04) != 0,
         .cx = (uint16_t)frame->payload[3] | ((uint16_t)frame->payload[4] << 8),
         .cy = (uint16_t)frame->payload[5] | ((uint16_t)frame->payload[6] << 8),
         .area = (uint16_t)frame->payload[7] | ((uint16_t)frame->payload[8] << 8),
@@ -81,6 +86,7 @@ static void handle_detection(const vision_frame_t *frame, int64_t received_ms)
     };
     if (!result.detected) {
         result.stable = false;
+        result.inside = false;
         result.color = VISION_COLOR_UNKNOWN;
     }
     taskENTER_CRITICAL(&s_state_mux);
@@ -124,6 +130,19 @@ static void k230_link_task(void *arg)
         int64_t current = now_ms();
         if (current - last_heartbeat >= 500) {
             send_frame(VISION_MSG_HEARTBEAT, NULL, 0, NULL);
+            /* 周期重发准星目标：K230 复位后无需 ESP 重新保存配置也能同步 */
+            uint16_t x, y, region;
+            taskENTER_CRITICAL(&s_state_mux);
+            x = s_target_x;
+            y = s_target_y;
+            region = s_target_region;
+            taskEXIT_CRITICAL(&s_state_mux);
+            uint8_t target[6] = {
+                (uint8_t)(x & 0xFF), (uint8_t)(x >> 8),
+                (uint8_t)(y & 0xFF), (uint8_t)(y >> 8),
+                (uint8_t)(region & 0xFF), (uint8_t)(region >> 8),
+            };
+            send_frame(VISION_MSG_TARGET, target, sizeof(target), NULL);
             last_heartbeat = current;
         }
     }
@@ -220,6 +239,36 @@ esp_err_t k230_link_set_mode(vision_mode_t mode)
     /* 两轮都没有 ACK：命令本身已发出，交给上层识别超时处理，不误报链路错误。 */
     ESP_LOGW(TAG, "mode %d not acked, continuing", (int)mode);
     return ESP_OK;
+}
+
+void k230_link_set_target(uint16_t x, uint16_t y, uint16_t region)
+{
+    if (x > 639) {
+        x = 639;
+    }
+    if (y > 479) {
+        y = 479;
+    }
+    if (region < 2) {
+        region = 2;
+    } else if (region > 200) {
+        region = 200;
+    }
+
+    taskENTER_CRITICAL(&s_state_mux);
+    s_target_x = x;
+    s_target_y = y;
+    s_target_region = region;
+    taskEXIT_CRITICAL(&s_state_mux);
+
+    if (k230_link_online()) {
+        uint8_t payload[6] = {
+            (uint8_t)(x & 0xFF), (uint8_t)(x >> 8),
+            (uint8_t)(y & 0xFF), (uint8_t)(y >> 8),
+            (uint8_t)(region & 0xFF), (uint8_t)(region >> 8),
+        };
+        (void)send_frame(VISION_MSG_TARGET, payload, sizeof(payload), NULL);
+    }
 }
 
 bool k230_link_online(void)

@@ -108,30 +108,42 @@ K230 ──► 检测帧 ──► competition 状态机 ──► manipulator/t
 ### 4.1 比赛状态机
 
 ```
-MANUAL → ARM_STOW → SOURCE_TRAVEL → SOURCE_BRAKE → SOURCE_IDENTIFY
-       → SOURCE_ALIGN → SOURCE_PICK_LOAD → SOURCE_INDEX
-       →（已装<3 回 SOURCE_TRAVEL；否则）TARGET_TRAVEL → TARGET_BRAKE
-       → TARGET_IDENTIFY → TARGET_ALIGN → TARGET_SELECT → TARGET_PLACE
-       →（已放<3 回 TARGET_TRAVEL；否则）FINISHED
+MANUAL → ARM_STOW → SOURCE_TRAVEL → SOURCE_BRAKE → SOURCE_PREP
+       → SOURCE_IDENTIFY → SOURCE_ALIGN → SOURCE_PICK_LOAD
+       →（已装<3 盲走到下一料 → SOURCE_PREP；否则）FINISHED
 任意状态故障 / 超时 / 急停 → ABORTED
 ```
 
-当前调试策略下，`SOURCE_TRAVEL` / `TARGET_TRAVEL` 检测到横线后不进入
+当前比赛只做“赛道取料 → 装盘”：`picked=3` 时直接 `FINISHED`。
+`TARGET_*` 与 `UNLOAD_AND_PLACE` 保留在代码中但不会进入。
+
+`SOURCE_PREP` 是到站预备：底座从 90° 转到 `base_pick`（当前为 0°），
+Z 保持运输位；等底座缓动完成并静置 `base_settle_ms` 后再进入
+`SOURCE_IDENTIFY`，避免用到底座转动中的旧画面。
+
+`competition_pick_once()`（网页“一键抓取”）不经过循迹/盲走，直接从
+`SOURCE_PREP → SOURCE_IDENTIFY → SOURCE_ALIGN → SOURCE_PICK_LOAD → FINISHED`，
+只抓当前车前的 1 个物料。
+
+当前调试策略下，`SOURCE_TRAVEL` 检测到横线后不进入
 BRAKE/IDENTIFY/ALIGN/PICK，而是进入 `DEBUG_PAUSE`：
 
 ```
 TRAVEL ──横线──► DEBUG_PAUSE
-                    ├─ execute（物料站）→ SOURCE_PICK_LOAD → SOURCE_INDEX → TRAVEL
-                    ├─ execute（靶环站）→ TARGET_PLACE → TRAVEL / FINISHED
+                    ├─ execute（物料站）→ SOURCE_PICK_LOAD →（<3 盲走下一料；=3 FINISHED）
                     └─ resume/skip → 定步跨线 → 回到原 TRAVEL
 ```
+
+（靶环站的 `TARGET_PLACE` 分支保留，但当前流程不进入。）
 
 暂停期间 HTTP 放行 `/api/move`、`/api/lift`、`/api/servo` 以及物料盘分度；
 人工对位后由 `execute` 启动既有动作脚本，全程不依赖 K230。跳过时底盘前移
 `DEBUG_RESUME_CROSS_STEPS`（1500 微步 ≈ 96mm），并重置/重新武装站点检测。
 
-示教：暂停时手动把底座/夹爪/升降摆到目标位置，选择步骤并调用
-`/api/competition/teach?step=...`，当前角度/Z 位置写入该动作步骤并立即存 NVS
+示教：手动把底座/夹爪/升降摆到目标位置，调用
+`/api/competition/teach?step=...` 记录当前角度/Z 位置并立即存 NVS；
+也可用 `mode=delta&ddeg=...` 或 `mode=delta&dsteps=...` 从当前值加减。
+网页“流程标定”卡片把三个动作脚本按执行顺序展开，支持逐项/整条示教。
 （`tuning/comp`）；标定整体在 `competition_init()` 后自动恢复。
 
 启动前置条件：配置已确认、Z 零点有效、盘位零点有效、两路 EN 已打开、

@@ -14,6 +14,7 @@ typedef struct {
     vision_color_t color;
     bool detected;
     bool stable;
+    bool inside;        /* K230 准星区域判定：物料中心落在准星方框内 */
     uint16_t cx;
     uint16_t cy;
     uint16_t area;
@@ -36,6 +37,8 @@ typedef struct {
 
 esp_err_t k230_link_init(void);
 esp_err_t k230_link_set_mode(vision_mode_t mode);
+/** 设置 K230 屏幕准星位置与区域半宽；会缓存并周期重发。x/y 为 VGA 像素。 */
+void k230_link_set_target(uint16_t x, uint16_t y, uint16_t region);
 bool k230_link_online(void);
 bool k230_link_result_fresh(vision_mode_t mode);
 void k230_link_get_result(vision_result_t *out);

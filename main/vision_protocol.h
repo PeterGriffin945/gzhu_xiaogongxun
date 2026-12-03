@@ -16,6 +16,7 @@ typedef enum {
     VISION_MSG_COMMAND = 0x01,
     VISION_MSG_HEARTBEAT = 0x02,
     VISION_MSG_ACK = 0x03,
+    VISION_MSG_TARGET = 0x04,   /* 网页设置准星：x/y/region（uint16 LE） */
     VISION_MSG_DETECTION = 0x10,
 } vision_message_type_t;
 

@@ -504,9 +504,9 @@ static esp_err_t competition_status_handler(httpd_req_t *req)
         "\"color\":%d,\"required\":%d,\"zpos\":%" PRId32 ",\"state_ms\":%" PRId64 ",\"run_ms\":%" PRId64 ","
         "\"tray\":{\"zero\":%d,\"slot\":%d,\"target\":%d,\"motion\":%d,\"speed\":%d,\"ms\":%" PRIu32 ",\"colors\":[%d,%d,%d]},"
         "\"link\":{\"online\":%d,\"mode\":%d,\"ack\":%d,\"frames\":%" PRIu32 "},"
-        "\"vision\":{\"mode\":%d,\"color\":%d,\"detected\":%d,\"stable\":%d,\"cx\":%d,\"cy\":%d,\"area\":%d,\"conf\":%d,\"age\":%" PRId64 "},"
+        "\"vision\":{\"mode\":%d,\"color\":%d,\"detected\":%d,\"stable\":%d,\"inside\":%d,\"cx\":%d,\"cy\":%d,\"area\":%d,\"conf\":%d,\"age\":%" PRId64 "},"
         "\"aim\":{\"dx\":%d,\"dy\":%d,\"mmx\":%.1f,\"mmy\":%.1f,\"dist\":%.1f,\"aligned\":%d,\"tol\":%d},"
-        "\"cfg\":{\"zpick\":%" PRId32 ",\"ztray\":%" PRId32 ",\"zplace\":%" PRId32 ",\"zmin\":%" PRId32 ",\"zmax\":%" PRId32 ","
+        "\"cfg\":{\"ztrans\":%" PRId32 ",\"zpick\":%" PRId32 ",\"ztray\":%" PRId32 ",\"zplace\":%" PRId32 ",\"zmin\":%" PRId32 ",\"zmax\":%" PRId32 ","
         "\"bstow\":%d,\"bpick\":%d,\"btray\":%d,\"bplace\":%d,\"gopen\":%d,\"gclose\":%d,\"gzmin\":%d,"
         "\"tray0\":%d,\"tray1\":%d,\"tray2\":%d,"
         "\"bms\":%d,\"gms\":%d,\"lsps\":%.1f,\"mcx\":%d,\"mcy\":%d,\"rcx\":%d,\"rcy\":%d,"
@@ -530,9 +530,11 @@ static esp_err_t competition_status_handler(httpd_req_t *req)
         k230_link_online() ? 1 : 0,
         st.link.requested_mode, st.link.ack_mode, st.link.valid_frames,
         st.vision.mode, st.vision.color, st.vision.detected ? 1 : 0, st.vision.stable ? 1 : 0,
+        st.vision.inside ? 1 : 0,
         st.vision.cx, st.vision.cy, st.vision.area, st.vision.confidence,
         st.vision.received_ms > 0 ? esp_timer_get_time() / 1000 - st.vision.received_ms : -1,
         aim_dx, aim_dy, aim_mmx, aim_mmy, aim_dist, aim_aligned, cfg.vision_tolerance_px,
+        cfg.manipulator.z_transport,
         cfg.manipulator.z_ground_pick, cfg.manipulator.z_tray, cfg.manipulator.z_ground_place,
         cfg.manipulator.z_min, cfg.manipulator.z_max,
         cfg.manipulator.base_stow, cfg.manipulator.base_pick,
@@ -572,6 +574,11 @@ static esp_err_t competition_command_handler(httpd_req_t *req)
     esp_err_t err = ESP_OK;
     if (strcmp(command, "start") == 0) {
         err = competition_start();
+    } else if (strcmp(command, "pick_once") == 0) {
+        err = competition_pick_once();
+        if (err == ESP_ERR_INVALID_STATE) {
+            return send_err(req, "{\"ok\":0,\"msg\":\"一键抓取前置条件不满足：确认标定/Z零点/K230在线/EN/执行器静止\"}");
+        }
     } else if (strcmp(command, "abort") == 0) {
         competition_abort(COMPETITION_ERROR_MANUAL_STOP);
     } else if (strcmp(command, "z_zero") == 0) {
@@ -605,7 +612,37 @@ static esp_err_t competition_command_handler(httpd_req_t *req)
         if (!manual_allowed_or_debug(req)) {
             return ESP_OK;
         }
-        if (strcmp(command, "tray_angles") == 0) {
+        if (strcmp(command, "reticle") == 0) {
+            /* 网页实时调 K230 准星：x/y 为画面像素，size 为区域半宽（也是 ESP 容差）。
+               save=0 用于 A/D 连续微调，只改内存并立即下发，不写 NVS。 */
+            competition_config_t cfg = { 0 };
+            competition_get_config(&cfg);
+            int v;
+            if (query_int(req, "x", &v)) {
+                cfg.material_target_cx = (uint16_t)(v < 0 ? 0 : (v > 639 ? 639 : v));
+            }
+            if (query_int(req, "y", &v)) {
+                cfg.material_target_cy = (uint16_t)(v < 0 ? 0 : (v > 479 ? 479 : v));
+            }
+            if (query_int(req, "size", &v)) {
+                cfg.vision_tolerance_px = (uint16_t)(v < 1 ? 1 : (v > 100 ? 100 : v));
+            }
+            int save = 1;
+            (void)query_int(req, "save", &save);
+            competition_status_t st = { 0 };
+            competition_get_status(&st);
+            err = competition_set_config(&cfg, st.config_confirmed);
+            if (err == ESP_OK) {
+                if (save != 0) {
+                    settings_save_competition(&cfg, st.config_confirmed);
+                }
+                k230_link_set_target(cfg.material_target_cx,
+                                     cfg.material_target_cy,
+                                     cfg.vision_tolerance_px);
+            }
+            return (err == ESP_OK) ? send_ok(req)
+                                   : send_err(req, "{\"ok\":0,\"msg\":\"reticle rejected\"}");
+        } else if (strcmp(command, "tray_angles") == 0) {
             competition_config_t cfg = { 0 };
             competition_get_config(&cfg);
             int v;
@@ -712,7 +749,7 @@ static esp_err_t competition_command_handler(httpd_req_t *req)
                 cerr = competition_set_z_limits(cfg.manipulator.z_min, pos);
             }
             if (cerr != ESP_OK) {
-                return send_err(req, "{\"ok\":0,\"msg\":\"设置失败：请先停止自动流程，最高点需大于 0\"}");
+                return send_err(req, "{\"ok\":0,\"msg\":\"设置失败：请先停止自动流程，最高点需高于最低点且行程足够\"}");
             }
             competition_get_config(&cfg);
             bool clamped = (cfg.manipulator.z_ground_pick != old_pick ||
@@ -794,6 +831,7 @@ static esp_err_t competition_config_handler(httpd_req_t *req)
     READ_CFG_INT("zpick", cfg.manipulator.z_ground_pick);
     READ_CFG_INT("ztray", cfg.manipulator.z_tray);
     READ_CFG_INT("zplace", cfg.manipulator.z_ground_place);
+    READ_CFG_INT("ztrans", cfg.manipulator.z_transport);
     READ_CFG_INT("zmin", cfg.manipulator.z_min);
     READ_CFG_INT("zmax", cfg.manipulator.z_max);
     READ_CFG_INT("bstow", cfg.manipulator.base_stow);
@@ -849,15 +887,16 @@ static esp_err_t competition_config_handler(httpd_req_t *req)
         /* 没有任何已知字段（多半是键名拼错）时明确报错，而不是静默重确认旧值。 */
         return send_err(req, "{\"ok\":0,\"msg\":\"no recognized config fields\"}");
     }
-    /* 限位优先级最高：动作 Z 超出 [z_min, z_max] 时自动夹紧 */
-    if (cfg.manipulator.z_min < cfg.manipulator.z_max && cfg.manipulator.z_max > 0) {
-        int32_t lo = (cfg.manipulator.z_min > 0) ? cfg.manipulator.z_min : 0;
-        int32_t *targets[3] = {
+    /* 限位优先级最高：运输/动作 Z 超出 [z_min, z_max] 时自动夹紧 */
+    if (cfg.manipulator.z_min < cfg.manipulator.z_max) {
+        int32_t lo = cfg.manipulator.z_min;
+        int32_t *targets[4] = {
+            &cfg.manipulator.z_transport,
             &cfg.manipulator.z_ground_pick,
             &cfg.manipulator.z_tray,
             &cfg.manipulator.z_ground_place,
         };
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < 4; ++i) {
             if (*targets[i] < lo) {
                 *targets[i] = lo;
             } else if (*targets[i] > cfg.manipulator.z_max) {
@@ -873,7 +912,9 @@ static esp_err_t competition_config_handler(httpd_req_t *req)
     return (err == ESP_OK) ? send_ok(req) : send_err(req, "{\"ok\":0,\"msg\":\"invalid calibration values\"}");
 }
 
-/* 示教：记录当前底座/夹爪/升降姿态到对应动作步骤，并立即持久化 */
+/* 示教：记录当前底座/夹爪/升降姿态到对应动作步骤，并立即持久化。
+   默认 mode=abs：直接记录当前值；
+   mode=delta：在当前值基础上加减 ddeg（舵机角度）或 dsteps（升降微步）。 */
 static esp_err_t competition_teach_handler(httpd_req_t *req)
 {
     if (!manual_allowed_or_debug(req)) {
@@ -883,56 +924,106 @@ static esp_err_t competition_teach_handler(httpd_req_t *req)
     if (!query_value(req, "step", step, sizeof(step))) {
         return send_err(req, "{\"ok\":0,\"msg\":\"step required\"}");
     }
+    char mode[8] = "abs";
+    (void)query_value(req, "mode", mode, sizeof(mode));
+    bool delta = (strcmp(mode, "delta") == 0);
 
     competition_config_t cfg = { 0 };
     competition_get_config(&cfg);
     competition_status_t st = { 0 };
     competition_get_status(&st);
 
-    long value = 0;
-    bool known = true;
+    /* 舵机类：bstow/bpick/btray/bplace、tray0~2、gopen/gclose、gzmin */
+    uint16_t *angle_field = NULL;
+    uint8_t servo_ch = 0xFF;
     if (strcmp(step, "bstow") == 0) {
-        value = lroundf(lu9685_get_pos_deg(LU9685_CH_BASE));
-        cfg.manipulator.base_stow = (uint16_t)value;
+        angle_field = &cfg.manipulator.base_stow;
     } else if (strcmp(step, "bpick") == 0) {
-        value = lroundf(lu9685_get_pos_deg(LU9685_CH_BASE));
-        cfg.manipulator.base_pick = (uint16_t)value;
+        angle_field = &cfg.manipulator.base_pick;
     } else if (strcmp(step, "btray") == 0) {
-        value = lroundf(lu9685_get_pos_deg(LU9685_CH_BASE));
-        cfg.manipulator.base_tray = (uint16_t)value;
+        angle_field = &cfg.manipulator.base_tray;
     } else if (strcmp(step, "bplace") == 0) {
-        value = lroundf(lu9685_get_pos_deg(LU9685_CH_BASE));
-        cfg.manipulator.base_place = (uint16_t)value;
+        angle_field = &cfg.manipulator.base_place;
+    } else if (strcmp(step, "tray0") == 0) {
+        angle_field = &cfg.manipulator.tray_angles[0];
+    } else if (strcmp(step, "tray1") == 0) {
+        angle_field = &cfg.manipulator.tray_angles[1];
+    } else if (strcmp(step, "tray2") == 0) {
+        angle_field = &cfg.manipulator.tray_angles[2];
     } else if (strcmp(step, "gopen") == 0) {
-        value = lroundf(lu9685_get_pos_deg(LU9685_CH_GRIPPER));
-        cfg.manipulator.gripper_open = (uint16_t)value;
+        angle_field = &cfg.manipulator.gripper_open;
     } else if (strcmp(step, "gclose") == 0) {
-        value = lroundf(lu9685_get_pos_deg(LU9685_CH_GRIPPER));
-        cfg.manipulator.gripper_closed = (uint16_t)value;
-    } else if (strcmp(step, "zpick") == 0) {
-        value = stepper_get_position(AXIS_LIFT);
-        if (value < 0) {
-            value = 0;
-        }
-        cfg.manipulator.z_ground_pick = (int32_t)value;
-    } else if (strcmp(step, "ztray") == 0) {
-        value = stepper_get_position(AXIS_LIFT);
-        if (value < 0) {
-            value = 0;
-        }
-        cfg.manipulator.z_tray = (int32_t)value;
-    } else if (strcmp(step, "zplace") == 0) {
-        value = stepper_get_position(AXIS_LIFT);
-        if (value < 0) {
-            value = 0;
-        }
-        cfg.manipulator.z_ground_place = (int32_t)value;
-    } else {
-        known = false;
+        angle_field = &cfg.manipulator.gripper_closed;
+    } else if (strcmp(step, "gzmin") == 0) {
+        angle_field = &cfg.manipulator.gripper_min_deg;
     }
 
-    if (!known) {
+    /* 升降类：zpick/ztray/zplace/ztrans（绝对微步） */
+    int32_t *z_field = NULL;
+    if (strcmp(step, "ztrans") == 0) {
+        z_field = &cfg.manipulator.z_transport;
+    } else if (strcmp(step, "zpick") == 0) {
+        z_field = &cfg.manipulator.z_ground_pick;
+    } else if (strcmp(step, "ztray") == 0) {
+        z_field = &cfg.manipulator.z_tray;
+    } else if (strcmp(step, "zplace") == 0) {
+        z_field = &cfg.manipulator.z_ground_place;
+    }
+
+    long current = 0;
+    long value = 0;
+    if (angle_field != NULL) {
+        servo_ch = (strcmp(step, "gopen") == 0 || strcmp(step, "gclose") == 0 ||
+                    strcmp(step, "gzmin") == 0)
+                       ? LU9685_CH_GRIPPER
+                       : LU9685_CH_BASE;
+        if (!lu9685_available()) {
+            return send_err(req, "{\"ok\":0,\"msg\":\"LU9685 offline\"}");
+        }
+        /* 缓动期间读到的是目标角而不是实际角，必须等运动完成 */
+        if (lu9685_pos_move_active(servo_ch)) {
+            return send_err(req, "{\"ok\":0,\"msg\":\"舵机正在缓动，请等待到位后再记录\"}");
+        }
+        current = (long)lroundf(lu9685_get_pos_deg(servo_ch));
+        value = current;
+        if (delta) {
+            float ddeg = 0.0f;
+            if (!query_float(req, "ddeg", &ddeg)) {
+                return send_err(req, "{\"ok\":0,\"msg\":\"delta 模式需要 ddeg\"}");
+            }
+            value = (long)lroundf((float)current + ddeg);
+        }
+        if (value < 0 || value > 180) {
+            return send_err(req, "{\"ok\":0,\"msg\":\"角度必须在 0~180°\"}");
+        }
+        /* 闭爪零位是角度下限，180 会让限位区间为空 */
+        if (strcmp(step, "gzmin") == 0 && value > 179) {
+            value = 179;
+        }
+        *angle_field = (uint16_t)value;
+    } else if (z_field != NULL) {
+        if (!chassis_lift_idle()) {
+            return send_err(req, "{\"ok\":0,\"msg\":\"升降正在运动，请等待停止后再记录\"}");
+        }
+        current = (long)stepper_get_position(AXIS_LIFT);
+        value = current;
+        if (delta) {
+            int dsteps = 0;
+            if (!query_int(req, "dsteps", &dsteps)) {
+                return send_err(req, "{\"ok\":0,\"msg\":\"delta 模式需要 dsteps\"}");
+            }
+            value = current + (long)dsteps;
+        }
+        if (value < (long)cfg.manipulator.z_min || value > (long)cfg.manipulator.z_max) {
+            return send_err(req, "{\"ok\":0,\"msg\":\"目标超出升降软限位\"}");
+        }
+        *z_field = (int32_t)value;
+    } else {
         return send_err(req, "{\"ok\":0,\"msg\":\"unknown step\"}");
+    }
+
+    if (cfg.manipulator.gripper_open == cfg.manipulator.gripper_closed) {
+        return send_err(req, "{\"ok\":0,\"msg\":\"张开与夹紧角度不能相同\"}");
     }
     esp_err_t err = competition_set_config(&cfg, st.config_confirmed);
     if (err != ESP_OK) {
@@ -940,9 +1031,10 @@ static esp_err_t competition_teach_handler(httpd_req_t *req)
     }
     settings_save_competition(&cfg, st.config_confirmed);
 
-    char buf[96];
-    int n = snprintf(buf, sizeof(buf), "{\"ok\":1,\"step\":\"%s\",\"value\":%ld}",
-                     step, value);
+    char buf[128];
+    int n = snprintf(buf, sizeof(buf),
+                     "{\"ok\":1,\"step\":\"%s\",\"value\":%ld,\"current\":%ld}",
+                     step, value, current);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, buf, n);

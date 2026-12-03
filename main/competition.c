@@ -21,6 +21,8 @@
 #define COMPETITION_PERIOD_MS 10
 #define COMPETITION_RUN_LIMIT_MS 360000
 #define COMPETITION_IDENTIFY_TIMEOUT_MS 12000
+/* 到站预备：底座 90°→0° 约 3s，再加缓动/稳定时间；10s 足够发现卡死。 */
+#define COMPETITION_PREP_TIMEOUT_MS 10000
 /* 升降速度最低可调到 100 步/秒，6000 步单程就要 60s；给整个取放动作留足余量。 */
 #define COMPETITION_ACTION_TIMEOUT_MS 180000
 #define COMPETITION_BRAKE_TIMEOUT_MS 1800
@@ -52,13 +54,16 @@ static competition_state_t s_state = COMPETITION_MANUAL;
 static competition_error_t s_error = COMPETITION_ERROR_NONE;
 static bool s_state_entry;
 static bool s_running;
+static bool s_one_shot;   /* 一键抓取：只做本站 PREP→视觉→抓取一次，抓完即结束 */
 static bool s_config_confirmed;
 static bool s_z_zero_valid;
 static uint8_t s_picked_count;
 static uint8_t s_placed_count;
 static uint8_t s_current_tray_slot;   /* 固定物料盘当前槽位 0~2 */
 static uint8_t s_align_iterations;
-static bool s_align_moving;
+static int64_t s_align_last_seen_ms; /* 视觉对位：最近一次有效目标的本地时间 */
+static int64_t s_prep_settle_ms;   /* SOURCE_PREP：动作到位后的稳定计时起点 */
+static bool s_prep_base_started;   /* SOURCE_PREP：Z 到位后才开始转底座 */
 static vision_color_t s_current_color;
 static vision_color_t s_required_color;
 static station_detector_t s_station;
@@ -152,13 +157,18 @@ static void default_config(competition_config_t *config)
 static bool valid_config(const competition_config_t *config)
 {
     const manipulator_config_t *m = &config->manipulator;
-    if (m->z_transport != 0 ||
-        m->z_min < -(100000 * LIFT_MICROSTEP) ||
+    /* 运输高度与各动作高度都以“当前 Z 坐标”表示，统一受软限位约束；
+       零点由 z_zero 在运输位建立，因此运输高度也允许标定成非 0。 */
+    if (m->z_min < -(100000 * LIFT_MICROSTEP) ||
         m->z_min >= m->z_max ||
-        m->z_max < 100 * LIFT_MICROSTEP || m->z_max > 100000 * LIFT_MICROSTEP ||
-        m->z_ground_pick < 0 || m->z_ground_pick > m->z_max ||
-        m->z_tray < 0 || m->z_tray > m->z_max ||
-        m->z_ground_place < 0 || m->z_ground_place > m->z_max ||
+        /* 零点是人为选定的坐标原点：可以把最高点定成 0（动作都在负半轴），
+           但必须保留至少 100 整步的行程。 */
+        (int64_t)m->z_max - m->z_min < 100 * LIFT_MICROSTEP ||
+        m->z_max > 100000 * LIFT_MICROSTEP ||
+        m->z_transport < m->z_min || m->z_transport > m->z_max ||
+        m->z_ground_pick < m->z_min || m->z_ground_pick > m->z_max ||
+        m->z_tray < m->z_min || m->z_tray > m->z_max ||
+        m->z_ground_place < m->z_min || m->z_ground_place > m->z_max ||
         m->base_stow > 180 || m->base_pick > 180 || m->base_tray > 180 ||
         m->base_place > 180 ||
         m->tray_angles[0] > 180 || m->tray_angles[1] > 180 ||
@@ -227,6 +237,10 @@ static void apply_config(void)
     /* 标定值直接变成升降软限位：开环升降没有反馈，越界只能靠这里挡住。 */
     /* 上下限按标定值安装；默认 z_min 为负，保证上电后可以先向下点动 */
     chassis_set_lift_limits(s_config.manipulator.z_min, s_config.manipulator.z_max);
+    /* 把网页的准星位置/区域同步给 K230；K230 掉线时缓存，心跳会重发 */
+    k230_link_set_target(s_config.material_target_cx,
+                         s_config.material_target_cy,
+                         s_config.vision_tolerance_px);
 }
 
 static void change_state(competition_state_t state)
@@ -254,6 +268,7 @@ static void change_state(competition_state_t state)
 static void abort_locked(competition_error_t error)
 {
     s_running = false;
+    s_one_shot = false;
     s_error = error;
     s_state = COMPETITION_ABORTED;
     s_state_entry = false;
@@ -272,6 +287,7 @@ static void abort_locked(competition_error_t error)
 static void finish_locked(void)
 {
     s_running = false;
+    s_one_shot = false;
     s_error = COMPETITION_ERROR_NONE;
     s_state = COMPETITION_FINISHED;
     s_state_entry = false;
@@ -337,6 +353,23 @@ static bool enter_state(void)
             s_line_seen_ms = now_ms();
             chassis_set_mode(CHASSIS_MODE_LINE);
             break;
+        case COMPETITION_SOURCE_PREP:
+            /* 到站先把底座转到赛道取料位（base_pick），Z 保持运输位；
+               等底座缓动和升降都停稳后再开视觉，避免用旧画面/晃动画面。 */
+            if (k230_link_set_mode(VISION_MODE_IDLE) != ESP_OK) {
+                abort_locked(COMPETITION_ERROR_VISION_LINK);
+                return false;
+            }
+            err = chassis_lift_move_to(s_config.manipulator.z_transport,
+                                       s_config.manipulator.lift_speed_sps);
+            if (err != ESP_OK) {
+                abort_locked(COMPETITION_ERROR_MANIPULATOR);
+                return false;
+            }
+            /* 先升到工位上，等升降停稳后再转底座，避免低位旋转碰撞 */
+            s_prep_base_started = false;
+            s_prep_settle_ms = 0;
+            break;
         case COMPETITION_SOURCE_IDENTIFY:
             s_vision_after_ms = now_ms();
             if (k230_link_set_mode(VISION_MODE_MATERIAL) != ESP_OK) {
@@ -354,8 +387,10 @@ static bool enter_state(void)
         case COMPETITION_SOURCE_ALIGN:
         case COMPETITION_TARGET_ALIGN:
             s_align_iterations = 0;
-            s_align_moving = false;
+            s_align_last_seen_ms = 0;
             s_vision_after_ms = now_ms();
+            /* 对位用和手动遥控相同的速度控制，先切回 MANUAL 并停车 */
+            chassis_stop();
             break;
         case COMPETITION_SOURCE_PICK_LOAD:
             /* 固定物料盘：第 n 个物料放到 tray_angles[n] 对应的槽位 */
@@ -519,7 +554,7 @@ static void update_brake(bool source)
     if (stopped) {
         /* 站点横线离物料/靶环还有一段距离：先盲走到识别位，再开视觉 */
         if (source) {
-            start_blind_move(s_config.source_enter_mm, COMPETITION_SOURCE_IDENTIFY);
+            start_blind_move(s_config.source_enter_mm, COMPETITION_SOURCE_PREP);
         } else {
             start_blind_move(s_config.target_enter_mm, COMPETITION_TARGET_IDENTIFY);
         }
@@ -537,6 +572,43 @@ static void update_brake(bool source)
     if (now_ms() - s_state_started_ms > allowance) {
         abort_locked(COMPETITION_ERROR_CHASSIS);
     }
+}
+
+/* 到站预备：底座到 base_pick、Z 到运输位后，等缓动完成 + 稳定时间再识别 */
+static void update_source_prep(void)
+{
+    if (now_ms() - s_state_started_ms > COMPETITION_PREP_TIMEOUT_MS) {
+        abort_locked(COMPETITION_ERROR_TIMEOUT);
+        return;
+    }
+    /* 第一阶段：先等 Z 到运输位，再命令底座转 base_pick */
+    if (!s_prep_base_started) {
+        if (!chassis_lift_idle()) {
+            s_prep_settle_ms = 0;
+            return;
+        }
+        esp_err_t err = lu9685_move_deg(LU9685_CH_BASE,
+                                        (float)s_config.manipulator.base_pick);
+        if (err != ESP_OK) {
+            abort_locked(COMPETITION_ERROR_SERVO);
+            return;
+        }
+        s_prep_base_started = true;
+        s_prep_settle_ms = 0;
+        return;
+    }
+    if (!chassis_lift_idle() || lu9685_pos_move_active(LU9685_CH_BASE)) {
+        s_prep_settle_ms = 0;
+        return;
+    }
+    if (s_prep_settle_ms == 0) {
+        s_prep_settle_ms = now_ms();
+        return;
+    }
+    if (now_ms() - s_prep_settle_ms < s_config.manipulator.base_settle_ms) {
+        return;
+    }
+    change_state(COMPETITION_SOURCE_IDENTIFY);
 }
 
 static void update_identify(bool source)
@@ -567,34 +639,33 @@ static void update_identify(bool source)
 static void update_alignment(bool source)
 {
     if (now_ms() - s_state_started_ms > COMPETITION_IDENTIFY_TIMEOUT_MS * 2) {
-        abort_locked(COMPETITION_ERROR_ALIGNMENT);
-        return;
-    }
-    if (s_align_moving) {
-        if (chassis_translation_active()) {
-            return;
-        }
-        if (!chassis_translation_done()) {
-            abort_locked(COMPETITION_ERROR_CHASSIS);
-            return;
-        }
         chassis_stop();
-        s_align_moving = false;
-        s_align_iterations++;
-        s_vision_after_ms = now_ms();
+        abort_locked(COMPETITION_ERROR_ALIGNMENT);
         return;
     }
 
     vision_mode_t mode = source ? VISION_MODE_MATERIAL : VISION_MODE_RING;
-    if (!k230_link_result_fresh(mode)) {
+    vision_result_t result;
+    bool valid = false;
+    if (k230_link_result_fresh(mode)) {
+        k230_link_get_result(&result);
+        vision_color_t expected = source ? s_current_color : s_required_color;
+        valid = result.received_ms >= s_vision_after_ms &&
+                result.detected && result.stable &&
+                result.color == expected &&
+                result.confidence >= s_config.vision_min_confidence;
+    }
+    if (!valid) {
+        /* 视觉短暂丢失时保持当前速度；超过 250ms 无有效目标就停车 */
+        if (s_align_last_seen_ms == 0 ||
+            now_ms() - s_align_last_seen_ms > 250) {
+            chassis_set_velocity(0.0f, 0.0f, 0.0f);
+        }
         return;
     }
-    vision_result_t result;
-    k230_link_get_result(&result);
-    vision_color_t expected = source ? s_current_color : s_required_color;
-    if (result.received_ms < s_vision_after_ms || !result.detected || !result.stable ||
-        result.color != expected || result.confidence < s_config.vision_min_confidence) {
-        return;
+    s_align_last_seen_ms = now_ms();
+    if (s_align_iterations < 255) {
+        s_align_iterations++;
     }
 
     int target_cx = source ? s_config.material_target_cx : s_config.ring_target_cx;
@@ -602,52 +673,55 @@ static void update_alignment(bool source)
     int error_x = (int)result.cx - target_cx;
     int error_y = (int)result.cy - target_cy;
     int tolerance = s_config.vision_tolerance_px;
-    if (abs(error_x) <= tolerance && abs(error_y) <= tolerance) {
+
+    /* 以 K230 准星区域为准；同时保留 ESP 容差判断，防止目标帧延迟时卡住。 */
+    if (result.inside ||
+        (abs(error_x) <= tolerance && abs(error_y) <= tolerance)) {
+        chassis_stop();
         change_state(source ? COMPETITION_SOURCE_PICK_LOAD : COMPETITION_TARGET_SELECT);
         return;
     }
-    if (s_align_iterations >= s_config.max_align_iterations) {
-        abort_locked(COMPETITION_ERROR_ALIGNMENT);
-        return;
-    }
 
-    /* 像素误差按 mm/px 换算成一次性位移，单步限幅；比固定小步长收敛快得多。 */
-    float step_mm = s_config.align_nudge_mm;
-    if (step_mm < 1.0f) {
-        step_mm = 1.0f;
-    } else if (step_mm > 50.0f) {
-        step_mm = 50.0f;
+    /* 与手动遥控一致：直接给底盘 vx/vy，视觉每帧更新，误差越小速度越低。
+       align_speed_sps 是轮子微步/秒，换算成 m/s 作为上限。 */
+    float vmax = mecanum_steps_to_mps((int32_t)s_config.align_speed_sps);
+    if (vmax < 0.03f) {
+        vmax = 0.03f;
+    } else if (vmax > 0.25f) {
+        vmax = 0.25f;
     }
-    float dx = 0.0f;
-    float dy = 0.0f;
-    if (abs(error_x) > tolerance) {
-        dx = (float)error_x * VISION_MM_PER_PX * (float)s_config.vision_x_sign;
-        if (dx > step_mm) {
-            dx = step_mm;
-        } else if (dx < -step_mm) {
-            dx = -step_mm;
+    const float kp = 2.0f;     /* 1/s：30mm 误差约 60mm/s */
+    const float vmin = 0.02f;  /* 防止小误差时完全不动 */
+    float vx = ((float)error_x * VISION_MM_PER_PX *
+                (float)s_config.vision_x_sign * kp) / 1000.0f;
+    float vy = ((float)error_y * VISION_MM_PER_PX *
+                (float)s_config.vision_y_sign * kp) / 1000.0f;
+
+    if (abs(error_x) <= tolerance) {
+        vx = 0.0f;
+    } else {
+        if (vx > vmax) {
+            vx = vmax;
+        } else if (vx < -vmax) {
+            vx = -vmax;
         }
-        if (fabsf(dx) < 1.0f) {
-            dx = copysignf(1.0f, dx);
-        }
-    }
-    if (abs(error_y) > tolerance) {
-        dy = (float)error_y * VISION_MM_PER_PX * (float)s_config.vision_y_sign;
-        if (dy > step_mm) {
-            dy = step_mm;
-        } else if (dy < -step_mm) {
-            dy = -step_mm;
-        }
-        if (fabsf(dy) < 1.0f) {
-            dy = copysignf(1.0f, dy);
+        if (fabsf(vx) < vmin) {
+            vx = copysignf(vmin, vx);
         }
     }
-    esp_err_t err = chassis_start_translation(dx, dy, s_config.align_speed_sps);
-    if (err != ESP_OK) {
-        abort_locked(COMPETITION_ERROR_CHASSIS);
-        return;
+    if (abs(error_y) <= tolerance) {
+        vy = 0.0f;
+    } else {
+        if (vy > vmax) {
+            vy = vmax;
+        } else if (vy < -vmax) {
+            vy = -vmax;
+        }
+        if (fabsf(vy) < vmin) {
+            vy = copysignf(vmin, vy);
+        }
     }
-    s_align_moving = true;
+    chassis_set_velocity(vx, vy, 0.0f);
 }
 
 static void update_manipulator_state(bool source)
@@ -672,18 +746,22 @@ static void update_manipulator_state(bool source)
             return;
         }
         s_picked_count++;
-        if (s_debug_mode) {
+        if (s_one_shot) {
+            finish_locked();
+            return;
+        }
+        if (s_picked_count >= 3) {
+            /* 本流程只做“赛道取料 → 装盘”：第三个物料放好后直接结束，
+               不再回黑线去靶环区。靶环状态与脚本保留但不再进入。 */
+            finish_locked();
+        } else if (s_debug_mode) {
             /* 调试模式：每抓完一个都停车，人工遥控到下一个工位 */
-            s_paused_from = (s_picked_count < 3) ? COMPETITION_SOURCE_TRAVEL
-                                                 : COMPETITION_TARGET_TRAVEL;
+            s_paused_from = COMPETITION_SOURCE_TRAVEL;
             s_pause_kind = DEBUG_STATION_SOURCE;
             change_state(COMPETITION_DEBUG_PAUSE);
-        } else if (s_picked_count < 3) {
-            /* 下一个物料在同一个物料区的下一站 */
-            start_blind_move(s_config.source_step_mm, COMPETITION_SOURCE_IDENTIFY);
         } else {
-            /* 抓满 3 个：盲走回黑线，恢复循迹去靶环区 */
-            start_blind_move(s_config.source_exit_mm, COMPETITION_TARGET_TRAVEL);
+            /* 下一个物料在同一个物料区的下一站 */
+            start_blind_move(s_config.source_step_mm, COMPETITION_SOURCE_PREP);
         }
     } else {
         tray_controller_mark_empty(s_current_tray_slot);
@@ -729,7 +807,9 @@ static void competition_update(void)
             if (manipulator_update() == MANIPULATOR_ERROR) {
                 abort_locked(COMPETITION_ERROR_MANIPULATOR);
             } else if (!manipulator_busy()) {
-                change_state(COMPETITION_SOURCE_TRAVEL);
+                /* 一键抓取：先收臂到 90°/Z 最高，再进本站预备转 0° */
+                change_state(s_one_shot ? COMPETITION_SOURCE_PREP
+                                        : COMPETITION_SOURCE_TRAVEL);
             }
             break;
         case COMPETITION_SOURCE_TRAVEL:
@@ -743,6 +823,9 @@ static void competition_update(void)
             break;
         case COMPETITION_TARGET_BRAKE:
             update_brake(false);
+            break;
+        case COMPETITION_SOURCE_PREP:
+            update_source_prep();
             break;
         case COMPETITION_SOURCE_IDENTIFY:
             update_identify(true);
@@ -851,6 +934,7 @@ esp_err_t competition_start(void)
         lu9685_set_target_angle(LU9685_CH_BASE, s_config.manipulator.base_stow);
         apply_config();
         s_error = COMPETITION_ERROR_NONE;
+        s_one_shot = false;
         s_picked_count = 0;
         s_placed_count = 0;
         s_current_color = VISION_COLOR_UNKNOWN;
@@ -861,6 +945,58 @@ esp_err_t competition_start(void)
         s_pause_started_ms = 0;
         s_run_started_ms = now_ms();
         s_running = true;
+        change_state(COMPETITION_ARM_STOW);
+    }
+    xSemaphoreGive(s_lock);
+    return result;
+}
+
+esp_err_t competition_pick_once(void)
+{
+    if (safety_is_stopped()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    esp_err_t result = ESP_OK;
+    if (s_running) {
+        result = ESP_ERR_INVALID_STATE;
+    } else if (!s_config_confirmed || !s_z_zero_valid) {
+        result = ESP_ERR_INVALID_STATE;
+    } else if (!k230_link_online()) {
+        /* 一键抓取依赖 K230 视觉；离线时直接报错，不白等识别超时 */
+        result = ESP_ERR_INVALID_STATE;
+    } else if (!lu9685_available() || !lu9685_pulse_ready()) {
+        result = ESP_ERR_INVALID_STATE;
+    } else if (!stepper_chassis_enabled() || !stepper_lift_enabled()) {
+        result = ESP_ERR_INVALID_STATE;
+    } else if (tray_controller_busy() || manipulator_busy() ||
+               chassis_translation_active() || !chassis_lift_idle() ||
+               lu9685_pulse_active(LU9685_CH_BASE) ||
+               lu9685_pulse_active(LU9685_CH_TRAY) ||
+               lu9685_pulse_active(LU9685_CH_GRIPPER)) {
+        result = ESP_ERR_INVALID_STATE;
+    }
+    if (result == ESP_OK) {
+        /* 车应已人工停在物料前；先停车，再直接进入本站预备+视觉+抓取 */
+        chassis_stop();
+        tray_controller_set_zero();
+        apply_config();
+        s_error = COMPETITION_ERROR_NONE;
+        s_one_shot = true;
+        s_picked_count = 0;
+        s_placed_count = 0;
+        s_current_color = VISION_COLOR_UNKNOWN;
+        s_required_color = VISION_COLOR_UNKNOWN;
+        s_debug_paused = false;
+        s_resume_pending = false;
+        s_resume_crossing = false;
+        s_pause_started_ms = 0;
+        s_run_started_ms = now_ms();
+        s_running = true;
+        /* 一键抓取也从收臂开始：张开 → Z 最高 → 底座 90°，
+           再由 ARM_STOW 分支转到 SOURCE_PREP（底座 0°）。 */
         change_state(COMPETITION_ARM_STOW);
     }
     xSemaphoreGive(s_lock);
@@ -1068,7 +1204,8 @@ esp_err_t competition_set_z_limits(int32_t z_min, int32_t z_max)
     if (z_max > bound) {
         z_max = bound;
     }
-    if (z_max <= 0 || z_min >= z_max) {
+    if (z_min >= z_max ||
+        (int64_t)z_max - z_min < 100 * LIFT_MICROSTEP) {
         return ESP_ERR_INVALID_ARG;
     }
     if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(100)) != pdTRUE) {
@@ -1080,14 +1217,15 @@ esp_err_t competition_set_z_limits(int32_t z_min, int32_t z_max)
     } else {
         s_config.manipulator.z_min = z_min;
         s_config.manipulator.z_max = z_max;
-        /* 限位优先级最高：动作 Z 超出时直接夹紧到限位内 */
-        int32_t lo = (z_min > 0) ? z_min : 0;
-        int32_t *targets[3] = {
+        /* 限位优先级最高：运输/动作 Z 超出时直接夹紧到限位内 */
+        int32_t lo = z_min;
+        int32_t *targets[4] = {
+            &s_config.manipulator.z_transport,
             &s_config.manipulator.z_ground_pick,
             &s_config.manipulator.z_tray,
             &s_config.manipulator.z_ground_place,
         };
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < 4; ++i) {
             if (*targets[i] < lo) {
                 *targets[i] = lo;
             } else if (*targets[i] > z_max) {
@@ -1156,9 +1294,18 @@ esp_err_t competition_set_z_zero(void)
     } else {
         /* 零点平移时同步平移已标定的上下限，保证物理限位不随坐标零点改变 */
         int32_t pos = stepper_get_position(AXIS_LIFT);
+        bool cfg_changed = false;
         if (pos != 0) {
             s_config.manipulator.z_min -= pos;
             s_config.manipulator.z_max -= pos;
+            cfg_changed = true;
+        }
+        /* 该按钮的语义就是“当前位置 = 运输高度”，所以运输 Z 归零 */
+        if (s_config.manipulator.z_transport != 0) {
+            s_config.manipulator.z_transport = 0;
+            cfg_changed = true;
+        }
+        if (cfg_changed) {
             chassis_set_lift_limits(s_config.manipulator.z_min,
                                     s_config.manipulator.z_max);
             settings_save_competition(&s_config, s_config_confirmed);
@@ -1176,7 +1323,8 @@ const char *competition_state_name(competition_state_t state)
 {
     static const char *const names[] = {
         "MANUAL", "ARM_STOW", "SOURCE_TRAVEL", "SOURCE_BRAKE",
-        "SOURCE_IDENTIFY", "SOURCE_ALIGN", "SOURCE_PICK_LOAD", "SOURCE_INDEX",
+        "SOURCE_PREP", "SOURCE_IDENTIFY", "SOURCE_ALIGN", "SOURCE_PICK_LOAD",
+        "SOURCE_INDEX",
         "TARGET_TRAVEL", "TARGET_BRAKE", "TARGET_IDENTIFY", "TARGET_ALIGN",
         "TARGET_SELECT", "TARGET_PLACE", "BLIND_MOVE", "DEBUG_PAUSE",
         "FINISHED", "ABORTED",
