@@ -68,7 +68,7 @@
 | 用途 | LU9685 通道 | 备注 |
 |---|---|---|
 | 底座旋转 | CH0 | MG996R **180° 位置舵机**，绝对角度 0~180° |
-| 物料盘 | CH4 | MG90S 连续舵机，定时/视觉分度 120° |
+| 物料盘 | — | **已取消 CH4 转盘**：物料盘固定在车架，3 个槽位用底座角度 96/140/180° |
 | 夹爪 | CH8 | MG996R **180° 位置舵机**，绝对角度 0~180° |
 
 ### 1.4 机械参数（`app_config.h`，必须按实车改）
@@ -315,9 +315,10 @@ uint16_t  lu9685_get_target_angle(uint8_t channel);
 esp_err_t lu9685_set_target_angle(uint8_t channel, uint16_t angle); // 声明姿态，不转
 ```
 
-- **通道模式**：CH0 / CH8 为 `POSITION`（180° 位置舵机），CH4 为 `CONTINUOUS`
-  （物料盘）。位置通道写绝对角度即到位并保持；连续通道调用 `move_deg` 返回
-  `ESP_ERR_INVALID_STATE`，必须走 `move_timed` / `pulse_start`。
+- **通道模式**：CH0 / CH8 为 `POSITION`（180° 位置舵机）；CH4 已不再使用。
+  CH0 底座调用 `move_deg()` 后由后台任务按 `1°/30ms` 缓动，
+  `lu9685_pos_move_active()` 可查询是否仍在运动；CH8 夹爪保持原来的快速写入。
+  急停会立即停止缓动。
 - **PWM 映射**：`lu9685_write()` 只发 `[通道, 0~180]`，LU9685 内部按 50Hz
   （20ms 帧）产生 0.5~2.5ms 高电平：0°=0.5ms、45°=1.0ms、90°=1.5ms、
   135°=2.0ms、180°=2.5ms。ESP32 不需要自己发 PWM。
@@ -556,7 +557,7 @@ bool station_detector_update(station_detector_t *detector, uint8_t black_mask,
 - `station_detector_reset()` 会把 `last_trigger_ms` 回拨一个 `min_interval_ms`，
   使新一段行程开头没有冷却盲区。
 
-### 4.10 `tray_controller.h` —— 6 工位物料盘
+### 4.10 `tray_controller.h` —— 固定物料盘颜色台账（转盘已取消）
 
 ```c
 #define TRAY_SLOT_COUNT 6
@@ -598,9 +599,9 @@ uint8_t   tray_forward_steps(uint8_t current_slot, uint8_t target_slot);
 
 语义：
 
-- 物料盘由 CH4 连续舵机驱动，**每个工位一次 `pulse_start_ramped(speed_angle,
-  index_duration_ms, -1, soft_ms)`**，默认 75°、2200ms、柔启动 300ms；
-  一次脉冲到一个工位，不是定位舵机。
+- **CH4 转盘已取消**。`tray_controller` 仅保留槽位颜色台账：
+  `mark_loaded/mark_empty/find_color`；不再调用 `start_next/start_to`。
+  三个槽位对应的底座角度见 `manipulator.tray_angles[3]`（默认 96/140/180°）。
 - `tray_controller_set_zero()`：要求当前不忙且 CH4 无活动点动；成功后
   `zero_valid=true`、`current_slot=target_slot=0`、清空颜色台账。
 - `tray_controller_invalidate()`：作废零点（不清除槽位颜色记录）。
@@ -638,11 +639,13 @@ typedef struct {
     int32_t z_ground_pick;      // 地面抓取 Z，步；0..z_max
     int32_t z_tray;             // 盘内取放 Z，步；0..z_max
     int32_t z_ground_place;     // 靶环放置 Z，步；0..z_max
-    int32_t z_max;              // Z 最大软限位，微步；1600..1600000
+    int32_t z_min;              // Z 最低软限位，微步；可为负
+    int32_t z_max;              // Z 最高软限位，微步；1600..1600000
     uint16_t base_stow;         // 底座运输角，绝对角度 0~180
     uint16_t base_pick;         // 底座地面抓取角，0~180
     uint16_t base_tray;         // 底座盘位角，0~180
     uint16_t base_place;        // 底座靶环角，0~180
+    uint16_t tray_angles[3];    // 固定物料盘 3 槽底座角，默认 96/140/180
     uint16_t gripper_open;      // 夹爪张开角，0~180，且 ≠ closed
     uint16_t gripper_closed;    // 夹爪夹紧角，0~180，且 ≠ open
     uint16_t gripper_min_deg;   // 闭爪零位下限，0~179；命令不会低于它
@@ -731,6 +734,9 @@ typedef struct {
     uint8_t  tray_speed_angle;
     uint32_t tray_index_ms;
     uint32_t tray_soft_ms;     // 柔启动/柔停止时间 0~2000ms
+    uint8_t  tray_vision_speed;    // 视觉对中正转速度角（默认 86，反转 180-该值）
+    uint32_t tray_vision_ms60;     // 86/94 转 60° 的时间（默认 900ms）
+    uint32_t tray_vision_step_ms;  // 单次视觉修正脉冲（默认 150ms）
     station_detector_config_t station;
 } competition_config_t;
 
@@ -781,11 +787,13 @@ const char *competition_error_name(competition_error_t error);
 | `manipulator.z_ground_pick` | 微步 | 96000 | 0 … `z_max` |
 | `manipulator.z_tray` | 微步 | 40000 | 0 … `z_max` |
 | `manipulator.z_ground_place` | 微步 | 96000 | 0 … `z_max` |
+| `manipulator.z_min` | 微步 | -160000 | -1600000 … < `z_max`，允许负值 |
 | `manipulator.z_max` | 微步 | 160000 | 1600 … 1600000 |
 | `manipulator.base_stow` | ° | 90 | 0 … 180 |
 | `manipulator.base_pick` | ° | 0 | 0 … 180 |
 | `manipulator.base_tray` | ° | 180 | 0 … 180 |
 | `manipulator.base_place` | ° | 0 | 0 … 180 |
+| `manipulator.tray_angles[3]` | ° | 96/140/180 | 固定物料盘 3 槽底座角，0 … 180 |
 | `manipulator.gripper_open` | ° | 120 | 张开角，0 … 180，且 ≠ `gripper_closed` |
 | `manipulator.gripper_closed` | ° | 60 | 夹紧角，0 … 180，且 ≠ `gripper_open` |
 | `manipulator.gripper_min_deg` | ° | 0 | 闭爪零位下限 0 … 179；所有命令不会低于它 |
@@ -803,17 +811,21 @@ const char *competition_error_name(competition_error_t error);
 | `vision_y_sign` | ±1 | 1 | 只能为 +1 或 -1 |
 | `align_nudge_mm` | mm | 3.0 | 1.0 … 50.0（<1mm 会四舍五入成 0 步） |
 | `align_speed_sps` | 微步/秒 | 3200 | 800 … 16000 |
-| `tray_speed_angle` | ° | 60 | 1 … 89（必须 <90） |
-| `tray_index_ms` | ms | 2200 | 20 … 10000 |
-| `tray_soft_ms` | ms | 300 | 0 … 2000，柔启动/柔停止时间 |
+| `tray_vision_speed` | ° | 86 | 60 … 89；反转自动 `180-该值`，全盘统一使用 |
+| `tray_vision_ms60` | ms | 900 | 100 … 5000；转 60° 时间，一格 120° = 2× |
+| `tray_vision_step_ms` | ms | 150 | 20 … 2000；单次视觉修正脉冲 |
+| `tray_speed_angle` | ° | — | **已废弃**，由 `tray_vision_speed` 取代 |
+| `tray_index_ms` | ms | — | **已废弃**，由 `2×tray_vision_ms60` 取代 |
+| `tray_soft_ms` | ms | — | **已废弃**，物料盘不再使用柔启动 |
 | `station.min_black` | 路 | 6 | 2 … 8 |
 | `station.confirm_frames` | 帧 | 2 | 1 … 10 |
 | `station.clear_max_black` | 路 | 3 | 必须 < `min_black` |
 | `station.rearm_frames` | 帧 | 3 | 1 … 20 |
 | `station.min_interval_ms` | ms | 800 | ≤ 10000 |
 
-`apply_config()` 会把 `z_max` 自动安装为升降软限位 `[0, z_max]`，无需手动调用
-`chassis_set_lift_limits()`。
+`apply_config()` 会把升降软限位安装为 `[z_min, z_max]`，无需手动调用
+`chassis_set_lift_limits()`。上下限优先级最高：`z_set_min/max` 或批量保存时，
+动作 Z 超出 `[z_min, z_max]` 会被自动夹紧；`z_reset` 可恢复默认限位与动作高度。
 
 #### 4.12.2 启动前置条件
 
@@ -842,7 +854,7 @@ const char *competition_error_name(competition_error_t error);
 | `SOURCE_IDENTIFY` | 稳定颜色 + 置信度达标 | `SOURCE_ALIGN` |
 | `SOURCE_ALIGN` | 误差在容差内 | `SOURCE_PICK_LOAD` |
 | `SOURCE_PICK_LOAD` | 抓取装盘脚本完成 | `picked<3 → SOURCE_INDEX`，否则 `TARGET_TRAVEL` |
-| `SOURCE_INDEX` | 盘分度完成 | `SOURCE_TRAVEL` |
+| `SOURCE_INDEX` | ~~已取消~~：固定物料盘，不再转盘 | — |
 | `TARGET_TRAVEL` | 横线事件（当前调试策略） | `DEBUG_PAUSE` |
 | `TARGET_TRAVEL` | 横线事件（完整自动流程保留） | `TARGET_BRAKE` |
 | `DEBUG_PAUSE`（物料站） | `competition_debug_execute()` | `SOURCE_PICK_LOAD` |
@@ -939,6 +951,7 @@ LU9685 离线时 `/api/servo` 返回 400；自动比赛运行中，手动执行�
 | `/api/mode` | `m=0\|1` | 0 手动 / 1 循迹 |
 | `/api/en` | `chassis=0\|1` `lift=0\|1` | 1 = 锁轴 |
 | `/api/lift` | `v` | 只取符号，速度取 `lift_speed` |
+| `/api/lift_step` | `steps=±N` | 升降定步 N 微步，受 `z_min/z_max` 限制 |
 | `/api/servo` | `ch` `a` | CH0/CH8 位置舵机绝对角度 0~180°；CH4 用 `/servo_pulse` |
 | `/thresh` | `th`（或 `v`） | 阈值 0.0~5.0 V |
 | `/api/line` | `th` `inv` `rev` `kp` `ki` `kd` `om` `accel`（`base` 兼容） | 循迹参数 |
@@ -951,9 +964,9 @@ LU9685 离线时 `/api/servo` 返回 400；自动比赛运行中，手动执行�
 | `/api/estop/clear` | — | 解除急停锁存 |
 | `/settings` | `save=1` | 立即保存调参到 NVS（平时约 2s 自动保存） |
 | `/api/competition` | — | 比赛状态 JSON（见 4.14.2） |
-| `/api/competition/cmd` | `cmd=start\|abort\|resume\|skip\|execute\|z_zero\|confirm\|gripper_open\|gripper_close\|gripper_zero\|tray_zero\|tray_next\|tray_to\|debug\|vision\|odom_reset`（也接受 `action=` 别名）；`tray_to` 另需 `slot=0..2`；`debug` 需 `on=0\|1` | `execute`/`vision`/`resume` 仅在 `DEBUG_PAUSE` 有效；`debug` 运行中不可切换；`gripper_open/close` 转到示教角，`gripper_zero` 记录下限 |
+| `/api/competition/cmd` | `cmd=start\|abort\|resume\|skip\|execute\|z_zero\|z_set_min\|z_set_max\|z_reset\|confirm\|gripper_open\|gripper_close\|gripper_zero\|gripper_reset\|tray_angles\|debug\|vision\|odom_reset`（也接受 `action=` 别名）；`debug` 需 `on=0\|1`；`tray_angles` 可带 `tray0/tray1/tray2` | `z_set_min/max` 记录当前 Z 为上下限，动作 Z 超出时自动夹紧；`z_reset`/`gripper_reset` 恢复默认标定；`tray_angles` 保存固定物料盘槽位角度 |
 | `/api/competition/config` | 见 4.12.1 的字段名；`confirm=1` 同时确认 | 保存/确认标定（自动写 Flash） |
-| `/api/competition/teach` | `step=bstow\|bpick\|btray\|bplace\|gopen\|gclose\|zpick\|ztray\|zplace` | 记录当前底座/夹爪角度或 Z 位置到该步骤并写 Flash；`gopen/gclose` 即张开/夹紧角度 |
+| `/api/competition/teach` | `step=bstow\|bpick\|bplace\|gopen\|gclose\|zpick\|ztray\|zplace` | 记录当前底座/夹爪角度或 Z 位置到该步骤并写 Flash |
 | `/favicon.ico` | — | 204 |
 
 说明：
@@ -1017,14 +1030,16 @@ LU9685 离线时 `/api/servo` 返回 400；自动比赛运行中，手动执行�
   "vision":{"mode":0,"color":0,"detected":0,"stable":0,
             "cx":0,"cy":0,"area":0,"conf":0,"age":-1},
   "aim":{"dx":0,"dy":0,"mmx":0.0,"mmy":0.0,"dist":0.0,"aligned":0,"tol":8},
-  "cfg":{"zpick":96000,"ztray":40000,"zplace":96000,"zmax":160000,
+  "cfg":{"zpick":96000,"ztray":40000,"zplace":96000,"zmin":-160000,"zmax":160000,
          "bstow":90,"bpick":0,"btray":180,"bplace":0,"gopen":120,"gclose":60,"gzmin":0,
+         "tray0":96,"tray1":140,"tray2":180,
          "bms":700,"gms":300,"lsps":6400.0,
          "mcx":320,"mcy":240,"rcx":320,"rcy":240,
          "tol":8,"minconf":10,"maxiter":5,"xsign":1,"ysign":1,"nudge":25.0,"asps":3200.0,
          "tspeed":75,"tms":2200,"tsoft":300,
+         "tvspd":86,"tvms60":900,"tvstepms":150,
          "senter":150,"sstep":150,"sexit":-450,"tenter":150,"tstep":150,
-         "tvis":1,"tcx":320,"tcy":240,"ttol":12,"tstepms":120,"tmax":40,"tdir":1,
+         "tvis":1,"tcx":320,"tcy":160,"ttol":12,"tstepms":120,"tmax":40,"tdir":1,
          "sblack":6,"sconfirm":2,"sclear":3,"srearm":3,"sinterval":800}
 }
 ```
@@ -1051,6 +1066,7 @@ LU9685 离线时 `/api/servo` 返回 400；自动比赛运行中，手动执行�
 | `tray.speed/ms` | CH4 速度角 / 每格（120°）脉冲时长 |
 | `cfg.tsoft` | CH4 柔启动/柔停止时间 ms |
 | `tray.colors[3]` | 3 个槽位颜色（0 空 / 1 红 / 2 绿 / 3 蓝） |
+| `talign.state/steps` | 手动一键视觉对中状态（0 空闲 / 1 进行中 / 2 完成 / 3 失败）与修正步数 |
 | `link.online` | K230 是否在线 |
 | `link.mode/ack` | 请求模式 / 最后 ACK 模式 |
 | `link.frames` | 收到的合法帧总数 |
@@ -1066,9 +1082,10 @@ LU9685 离线时 `/api/servo` 返回 400；自动比赛运行中，手动执行�
 | `aim.tol` | 当前像素容差 |
 | `cfg.senter/sstep/sexit` | 物料区盲走距离 mm：横线→首料、物料间距、抓完 3 个回线（可为负） |
 | `cfg.tenter/tstep` | 靶环区盲走距离 mm：横线→首环、靶环间距 |
+| `cfg.zmin/zmax` | 升降最低/最高软限位（微步）；可用 `z_set_min/max` 现场标定 |
 | `cfg.gzmin` | 夹爪闭爪零位下限角；所有 CH8 命令不会低于它 |
-| `cfg.tvis` | 1 = 物料盘用 K230 黑胶带视觉分度；0 = 保底定时 120° |
-| `cfg.tcx/tcy/ttol` | 黑胶带目标像素与居中容差 |
+| `cfg.tvis` | 1 = 粗转 120° 后用 K230 胶带/圆检测精调；0 = 纯定时分度 |
+| `cfg.tcx/tcy/ttol` | 胶带中心目标像素与径向容差（按像素距离判断） |
 | `cfg.tstepms/tmax/tdir` | 单次慢转脉冲 ms / 最大修正步数 / 搜索方向 ±1 |
 | `cfg.*` | 其他标定值，字段名与 `/api/competition/config` 一致 |
 
@@ -1200,7 +1217,11 @@ DETECTION payload：
 
 约定：
 
-- **MODE_TRAY（3）当前只在协议中预留**，K230 首版不做视觉识别。
+- **MODE_TRAY（3）**：优先用 LAB 黑色阈值找槽中心 1cm 黑胶带，按离
+  **托盘目标点 `(320,160)`**（画面上方 1/3）的距离选最近的；没有胶带时用
+  `image.find_circles()` 找料盘边缘作为后备。上报 `cx/cy/area/conf`，颜色为
+  `UNKNOWN`；ESP 先粗转 120°，再用像素距离做小脉冲精调。视觉脉冲固定使用
+  86° 正转 / 94° 反转，不使用其他速度角。
 - 正常比赛必须保持 `DEBUG_UART_LOG=False`，否则调试文本会污染二进制帧。
 - K230 不做运动控制；所有底盘、升降、舵机决策都在 ESP32 侧。
 
@@ -1423,7 +1444,7 @@ ESP_ERROR_CHECK(competition_start());
 | `main/vision_protocol.c` | 视觉帧常量、CRC8、解析/编码 |
 | `main/k230_link.c` | UART1 链路、心跳、ACK、视觉结果缓存 |
 | `main/station_detector.c` | 横线/工位上升沿检测 |
-| `main/tray_controller.c` | 6 工位分度与颜色台账 |
+| `main/tray_controller.c` | 3 工位分度与颜色台账 |
 | `main/manipulator.c` | 升降/底座/夹爪动作脚本 |
 | `main/competition.c` | 三取三放状态机、配置校验、超时与中止 |
 | `main/wifi_sta.c` | STA 连接与重连 |

@@ -26,11 +26,14 @@ typedef struct {
     int32_t z_ground_pick;
     int32_t z_tray;
     int32_t z_ground_place;
-    int32_t z_max;
+    int32_t z_min;              /* 升降最低位置（允许负值） */
+    int32_t z_max;              /* 升降最高位置 */
     uint16_t base_stow;     /* CH0 位置舵机：绝对角度 0~180° */
     uint16_t base_pick;
-    uint16_t base_tray;
+    uint16_t base_tray;     /* 旧单盘位角，保留兼容；实际使用 tray_angles[] */
     uint16_t base_place;
+    /* 固定在车架上的 3 个物料盘对应底座角度 */
+    uint16_t tray_angles[3];
     /* CH8 夹爪：位置舵机，张开/夹紧为绝对角度 0~180° */
     uint16_t gripper_open;
     uint16_t gripper_closed;
@@ -43,6 +46,8 @@ typedef struct {
 
 void manipulator_init(void);
 void manipulator_configure(const manipulator_config_t *config);
+/** 选择当前物料盘槽位（0~2），PICK/UNLOAD 脚本的 BASE_TRAY 使用对应角度。 */
+void manipulator_set_tray_slot(uint8_t slot);
 esp_err_t manipulator_start(manipulator_operation_t operation);
 manipulator_status_t manipulator_update(void);
 bool manipulator_busy(void);

@@ -40,7 +40,7 @@ helloworld/
     ├── vision_protocol.h / .c  # 视觉帧常量、CRC8、解析与编码
     ├── k230_link.h / .c        # UART1 链路：心跳、模式命令、ACK、检测结果
     ├── station_detector.h / .c # 8 路探头横线/工位检测（上升沿触发）
-    ├── tray_controller.h / .c  # 6 工位物料盘分度与颜色台账
+    ├── tray_controller.h / .c  # 固定物料盘颜色台账（转盘已取消）
     ├── manipulator.h / .c      # 升降 + 底座 + 夹爪动作脚本
     ├── competition.h / .c      # 自动比赛状态机、标定与安全约束
     ├── settings.h / .c         # 调参参数 NVS 持久化（PID/阈值/速度/舵机校准）
@@ -92,13 +92,13 @@ helloworld/
 
 | 舵机 | LU9685 通道 | 控制方式 |
 |---|---|---|
-| 底座旋转（MG996R 180°） | CH0 | **位置舵机**，绝对角度 0~180° |
-| 物料盘（MG90S） | CH4 | 连续旋转，定时/视觉分度（3 槽，每格 120°） |
+| 底座旋转（MG996R 180°） | CH0 | **位置舵机**，绝对角度 0~180°；固定物料盘 3 槽角度默认 96/140/180° |
 | 夹爪（MG996R 180°） | CH8 | **位置舵机**，绝对角度 0~180° |
+| ~~物料盘~~ | ~~CH4~~ | **已取消**：物料盘固定在车架上，不再旋转 |
 
 **LU9685 协议**：固定为单字节角度 `[ch, 0~180]`。芯片内部按 50Hz（20ms 帧）
 输出高电平 0.5~2.5ms 的 PWM：0°=0.5ms、45°=1.0ms、90°=1.5ms、
-135°=2.0ms、180°=2.5ms。位置舵机写角度即到位并保持；连续舵机（CH4）
+135°=2.0ms、180°=2.5ms。位置舵机写角度后由软件缓动到位并保持；
 写 90° 停转，偏离越远转速越快，驱动会在设定时间后写回中位。
 
 ### 2.3 K230 视觉串口
@@ -176,12 +176,12 @@ mode, color, flags, cx_lo, cx_hi, cy_lo, cy_hi, area_lo, area_hi, confidence, re
 
 1. 循迹检测到物料站横线 → 停车（BRAKE）→ 按 `source_enter_mm` **盲走**到第一个物料进入相机视野。
 2. K230 识别颜色 → 按 aim 比例平移对位 → 底座/升降/夹爪完成抓取并装盘。
-3. 物料盘分度：默认用 K230 检测槽中心 1cm 黑胶带，慢速小脉冲转动直到下一个槽居中
-   （`tvis=1`）；视觉不可用/关闭时退回定时 120° → 按 `source_step_mm` 盲走到下一个物料，
-   重复直到 3 个抓完。
+3. 固定物料盘：第 n 个物料放到 `tray_angles[n]`（默认 96/140/180°）对应的槽位。
+   不再有 CH4 转盘或 K230 视觉分度；装盘脚本直接把底座转到该角度，到 Z 位置松开夹爪。
+   放完后按 `source_step_mm` 盲走到下一个物料，重复直到 3 个抓完。
 4. 抓完 3 个：按 `source_exit_mm`（通常为负）盲走回黑线 → 恢复循迹驶向靶环区。
 5. 靶环站横线 → 停车 → 按 `target_enter_mm` 盲走到第一个靶环 → 识别颜色 → 对位 →
-   从对应盘位取料放置。
+   按颜色找到对应槽位，底座转到该 `tray_angles[slot]` 取料，再转到靶环放置。
 6. 按 `target_step_mm` 盲走到下一个靶环，重复 3 个 → `FINISHED`。
 7. 全自动下丢线 3s、视觉超时、动作超时、K230 离线都会安全中止。
 
@@ -229,14 +229,14 @@ MANUAL → ARM_STOW → SOURCE_TRAVEL → SOURCE_BRAKE
 | `SOURCE_IDENTIFY` | K230 进入 MATERIAL 模式，等待稳定颜色与置信度达标 |
 | `SOURCE_ALIGN` | 按视觉误差做短距开环平移，直到落在容差内或达到最大次数 |
 | `SOURCE_PICK_LOAD` | 执行"地面抓取 → 装入盘内 → 回运输位"动作脚本 |
-| `SOURCE_INDEX` | 物料盘分度 120°（3 槽）；随后按 `source_step_mm` 盲走到下一个物料 |
+| `SOURCE_INDEX` | ~~已取消~~：固定物料盘不再分度 |
 | `TARGET_TRAVEL` | 循迹驶向靶环区；横线触发后停车 |
 | `BLIND_MOVE` | 按标定距离定步盲走（离开/返回黑线、物料或靶环间距） |
 | `DEBUG_PAUSE` | 仅 `COMPETITION_AUTO_MODE=0` 调试：人工对位后执行/跳过 |
 | `TARGET_BRAKE` | 停车后按 `target_enter_mm` 盲走到首环 |
 | `TARGET_IDENTIFY` | K230 进入 RING 模式，识别目标颜色 |
 | `TARGET_ALIGN` | 按靶环基准做视觉对位 |
-| `TARGET_SELECT` | 在物料盘中查找目标颜色并分度到对应工位 |
+| `TARGET_SELECT` | 按颜色找到固定物料盘槽位，底座转到对应 `tray_angles[slot]` |
 | `TARGET_PLACE` | 放置动作；随后按 `target_step_mm` 盲走到下一个靶环 |
 | `FINISHED` | 已放满 3 个，正常结束 |
 | `ABORTED` | 任意故障、超时或手动中止 |
@@ -250,18 +250,20 @@ MANUAL → ARM_STOW → SOURCE_TRAVEL → SOURCE_BRAKE
 3. Z 零点有效（`z_zero_valid == true`，网页"设当前 Z 为运输零点"）。
 4. 盘位零点有效（`tray.zero_valid == true`，网页"设当前盘位为 slot0"）。
 5. 两路 EN 都使能（底盘 M1~M4、升降 M5）。
-6. LU9685 在线、脉冲后台任务可用，且 CH4 无停止失败故障。
+6. LU9685 在线、舵机后台任务可用。
 7. ADS1115 已有有效采样帧。
-8. 所有执行器静止：物料盘空闲、机械臂空闲、无平移运动、升降空闲。
+8. 所有执行器静止：机械臂空闲、无平移运动、升降空闲。
 
 > 当前流程不要求 K230 在线，视觉板可以完全不接。
 
 启动成功后先 `chassis_stop()` 强制回到手动并平滑停车，再重新应用标定、
-安装升降软限位 `[0, z_max]`，然后进入 `ARM_STOW`。
+安装升降软限位 `[z_min, z_max]`，然后进入 `ARM_STOW`。
+`z_min` 默认为负值，因此上电后可以先向下点动；推荐顺序：
+**设 Z 零点 → 降到机械最低点并点“把当前设为升降最低点” → 升到最高点并点“设为最高点”**。
 
 ### 3.3 中止语义与超时
 
-- **中止（ABORTED）**：停止机械臂、底盘、物料盘分度，取消所有舵机点动，
+- **中止（ABORTED）**：停止机械臂、底盘，取消所有舵机缓动，
   把 K230 切回 IDLE，并**同时作废 Z 零点与盘位零点**。重新启动前必须重新
   设 Z 零点、盘位零点并重新确认标定。
 - **6 分钟总时限**：`run_elapsed_ms >= 360000` 立即以 `TIMEOUT` 中止。
@@ -323,12 +325,12 @@ MANUAL → ARM_STOW → SOURCE_TRAVEL → SOURCE_BRAKE
 - Web 遥控指令 **400ms 看门狗**：浏览器断开或松键后自动停车。
 - 升降点动 **500ms 看门狗**；定步升降运动不受该看门狗影响，由剩余步数结束。
 - EN 关闭时底盘/升降目标强制清零，并取消进行中的定步运动。
-- 升降软限位 `[0, z_max]`：点动与定步移动都会检查，防止开环越界。
+- 升降软限位 `[z_min, z_max]`：点动与定步移动都会检查，防止开环越界；
+  两个值都可以通过网页“设为最低点/最高点”现场标定，不再固定从 0 开始。
 - 手动循迹丢线：**不停车**，保持上次转向继续走；全自动比赛时丢线超过 **3s** 会安全中止。
 - 自动比赛：传感器帧停滞 500ms、K230 离线、舵机故障、丢线 3s、动作超时都会中止。
-- 连续舵机（CH4 物料盘）点动由后台任务计时，到点写停止角（默认 90°）；
-  成功后追加 3 次确认写入，写失败会标记故障并持续重试，直到停止成功。
-  CH0/CH8 是位置舵机，写角度后保持，不需要停止定时。
+- CH0 底座由后台任务按 1°/30ms 缓动；CH8 夹爪保持原来的快速响应。
+  急停会立刻停止缓动并保持当前位置。物料盘已固定在车架，不再使用 CH4 转盘。
 - 停车为梯形减速，急停可调用 `stepper_abort_all()`。
 
 ---
@@ -421,11 +423,13 @@ idf.py -p COM18 flash monitor
   手动遥控、循迹基础航速、M5 升降同时生效。界面同时显示微步与整步换算值。
 - **手动 / PID 循迹**：一键切换模式。
 - **底盘 EN / 升降 EN**：独立开关，关闭即释放力矩；自动比赛要求两路都打开。
-- **升降点动**：按住上升/下降，松开停止；只取符号，幅值由升降速度决定。
-- **舵机**：CH0 与 CH8 是 180° 位置舵机，用滑块/±1/滚轮给出**绝对角度 0~180°**，
-  到位后保持；CH4 是连续舵机，用盘位按钮或慢转按钮。
-- **CH0 底座**：`bstow/bpick/btray/bplace` 是**真实角度 0~180°**；
-  `bms` 是到位后的额外稳定等待。
+- **升降点动**：按“单次点动步数”单步上升/下降（默认 500 微步），
+  不再按住连续走；限位与速度仍由 `z_min/z_max` 和升降速度控制。
+- **舵机**：CH0 与 CH8 是 180° 位置舵机。滑块/±1/滚轮只设定目标角度，
+  点 **“确认运动到该角度”** 后才开始转动。**CH0 底座**按约 **33°/s**
+  （每 30ms 1°）慢速缓动，减小车体晃动；**CH8 夹爪**保持原来的快速响应。
+- **CH0 底座**：`bstow/bpick/bplace` 是**真实角度 0~180°**；
+  `bms` 是缓动完成后的额外稳定等待。
 - **CH8 夹爪**：`gopen/gclose` 是**张开/夹紧的真实角度 0~180°**；
   张/合方向反了就对调 gopen 与 gclose。`gzmin` 是**闭爪零位下限**，
   所有命令（含自动流程）都不会低于它，防止夹爪顶死/堵转。
@@ -434,15 +438,14 @@ idf.py -p COM18 flash monitor
   按提示把 gclose 调到零位附近。零位写入 NVS，掉电保留。
 - **夹爪开合角度示教**：把夹爪拖到实际张开位置，点“记录为张开角度”；
   拖到实际夹紧物料的位置，点“记录为夹紧角度”。两个角度立即写入 Flash，
-  自动抓取/放置流程直接使用。卡片上的“张开（标定角）/夹紧（标定角）”
-  按钮可一键让夹爪转到这两个角度。
-- **CH4 物料盘（MG90S 连续）**：3 槽，每槽中心贴 1cm 黑胶带；默认
-  `tvis=1` 用 K230 视觉分度（慢转直到下一个胶带居中），`tms` 仅在
-  `tvis=0` 或视觉不可用时作为保底定时 120°。`tspeed` 越接近 90 越慢；
-  `tsoft` 是柔启动/柔停止时间，越大起步和停止越平缓（默认 300ms）。
-- **CH4 定时点动**：设速度角（<90 正转，>90 反转）与持续时间，到点自动停止；
-  盘位分度使用 `tspeed/tms/tsoft`，其中速度角越接近 90 越慢，`tsoft` 控制
-  起步/停止的柔和程度。CH4 的停止中位可校准到 85~95。
+  自动抓取/放置流程直接使用。调乱了可点
+  **“恢复默认夹爪标定（120/60/0）”** 一键恢复。
+- **固定物料盘**：物料盘固定在车架上，不再有 CH4 转盘和 K230 视觉分度。
+  在机械臂卡片填写 **槽0/槽1/槽2 对应的底座角度**（默认 **96/140/180°**），
+  点“保存物料盘槽位角度”。旁边三个 **“转到槽0/1/2”** 按钮可直接让底座
+  慢速转到对应角度；放料时底座同样转到该角度，到 `ztray` 松开夹爪。
+- **升降单次点动**：网页可按指定微步数单步上升/下降（默认 500 微步），
+  不再按住连续走；限位与速度仍由 `z_min/z_max` 和升降速度控制。
 - **阈值 4.00~5.00V（步进 0.01V）/ 极性 / PID / 加速度**：实时生效。
 - **参数保存**：PID、阈值、极性、探头顺序、加速度、底盘/升降速度与
   中位校准修改后约 **2 秒自动写入 NVS**；也可点 PID 卡片里的“立即保存到 Flash”。
@@ -454,7 +457,7 @@ idf.py -p COM18 flash monitor
 
 ### 7.1 比赛卡片使用顺序
 
-1. **机械低速点动**：确认升降、底座、夹爪方向正确，物料盘能正转分度。
+1. **机械低速点动**：确认升降、底座、夹爪方向正确。
 2. **标定**：展开"动作、视觉、分度与横线标定"，填写实测 Z 步数、底座角度、
    夹爪张开/夹紧角度、视觉基准与容差、盘位速度角/时间、横线检测参数，
    点 **“保存并确认本次标定”**（等价 `/api/competition/config?confirm=1`）。
@@ -463,20 +466,22 @@ idf.py -p COM18 flash monitor
    夹爪也是**位置舵机**：`gopen/gclose` 填张开/夹紧**真实角度**
    （默认 120/60）；方向反了就对调这两个值。`gzmin` 是闭爪零位下限，
    可点 CH8 卡片的“把当前角度设为闭爪零位”自动填入。
-   物料盘 3 槽：`tvis=1` 时用视觉分度，填 `tcx/tcy`（胶带目标像素，通常 320/240）、
-   `ttol`（居中容差，先 10~15px）、`tstepms`（单次慢转 80~150ms）、`tmax`（最大步数）；
-   若关闭视觉（`tvis=0`）才用 `tms` 每格 120° 的脉宽时长；
-   停止中位若不在 90°，用 `/servo_center?ch=4&a=xx` 校准。
-3. **Z 零点**：把升降停在运输安全位，点 **“设当前 Z 为运输零点”**。
-4. **盘位零点**：把物料盘 slot0 对准装卸点并清空，点 **“设当前盘位为 slot0”**。
-5. **底座基准**：人工把机械臂底座摆到运输角（`bstow`），启动时程序会把它声明
+   **固定物料盘 3 槽**：在机械臂卡片填 `tray0/tray1/tray2`（默认 96/140/180°），
+   点“保存物料盘槽位角度”；物料盘固定在车架上，不再转动。
+3. **Z 零点与上下限**：把升降停在运输安全位，点“设当前 Z 为运输零点”；
+   再下降到机械最低点，点“把当前设为升降最低点”；升到机械最高点，
+   点“把当前设为升降最高点”。上电默认 `z_min` 为负，允许先向下点动。
+   **上下限优先级最高**：如果动作 Z（zpick/ztray/zplace）超出限位，会自动夹紧到
+   限位内并提示“动作 Z 已按限位夹紧”。调乱了可点
+   **“恢复默认 Z 标定（限位 + 动作高度）”** 一键恢复。
+4. **底座基准**：人工把机械臂底座摆到运输角（`bstow`），启动时程序会把它声明
    为底座角度基准。
-6. **打开 EN**：底盘与升降 EN 都打开。
-7. **启动**：点 **“▶ 启动三取三放”**，状态从 `MANUAL` 进入 `ARM_STOW`。
-8. **急停**：任何时候点 **“■ 急停（全部停止）”**（`/api/estop`）——
-   立即清空步进脉冲、停止底盘/升降、取消舵机点动、中止比赛并锁存；
+5. **打开 EN**：底盘与升降 EN 都打开。
+6. **启动**：点 **“▶ 启动三取三放”**，状态从 `MANUAL` 进入 `ARM_STOW`。
+7. **急停**：任何时候点 **“■ 急停（全部停止）”**（`/api/estop`）——
+   立即清空步进脉冲、停止底盘/升降、取消舵机缓动、中止比赛并锁存；
    此时所有运动接口返回 423。确认安全后点 **“✔ 解除急停”**（`/api/estop/clear`）
-   恢复控制。急停会作废 Z/盘位零点，自动流程需重新执行第 3~5 步。
+   恢复控制。急停会作废 Z 零点，自动流程需重新执行第 3~4 步。
    “■ 全局中止”仍是平缓停车 + 中止比赛，不锁存。
 
 > 自动比赛运行期间，手动运动/舵机/调速/标定接口会返回 **409 Conflict**；
@@ -492,21 +497,22 @@ idf.py -p COM18 flash monitor
 | `/api/move` | `vx` `vy` `w` | 手动方向指令（只决定方向/比例，峰值归一化到底盘航速），非零时自动切手动模式 |
 | `/api/mode` | `m=0\|1` | 0 手动，1 循迹 |
 | `/api/en` | `chassis=0\|1` `lift=0\|1` | 1 = 锁轴使能 |
-| `/api/lift` | `v` | 升降点动，只取符号（正=上升/负=下降），速度由 `lift_speed` 决定 |
-| `/api/servo` | `ch` `a` | CH0/CH8：位置舵机绝对角度 0~180°；CH4 用点动/盘位命令 |
+| `/api/lift` | `v` | 升降连续点动，只取符号（正=上升/负=下降），速度由 `lift_speed` 决定 |
+| `/api/lift_step` | `steps=±N` | 升降单次定步点动 N 微步，受 `z_min/z_max` 限制 |
+| `/api/servo` | `ch` `a` | CH0：目标角度 0~180° 慢速缓动；CH8：目标角度 0~180° 快速响应 |
 | `/api/line` | `th` `inv` `rev` `kp` `ki` `kd` `om` `accel` | 阈值/极性/探头顺序/PID/转向上限/加速度 |
 | `/thresh` | `th`（或 `v`） | 黑白阈值 0.0~5.0V（网页滑块只开放 4.00~5.00V，步进 0.01V） |
 | `/speed`（别名 `/api/speed`） | `chassis` `lift` | 底盘 800~4800、升降 1600~10000 微步/秒，立即生效 |
 | `/servo_pulse` | `ch` `speed_angle` `duration_ms` `stop?` | 连续舵机定时点动，到点回中位 |
-| `/servo_center` | `ch` `a` | 校准连续通道停止值（CH0 固定 90°，CH4/CH8 可调 85~95） |
+| `/servo_center` | `ch` `a` | 校准连续通道停止值（当前已无连续通道，保留接口） |
 | `/servo_stop` | `ch` | 停止连续舵机（取消点动并回中位） |
 | `/api/stop` | — | 平滑停车 + 取消舵机点动 + 中止自动比赛（不锁存） |
 | `/api/estop` | — | **急停锁存**：立即停脉冲/底盘/升降/舵机并中止比赛；运动接口返回 423 |
 | `/api/estop/clear` | — | 解除急停锁存，恢复手动控制 |
 | `/settings` | `save=1` | 立即把 PID/阈值/速度/舵机校准写入 NVS（平时约 2s 自动保存） |
 | `/api/competition` | — | 比赛状态 JSON（状态机、零点、K230、视觉、标定） |
-| `/api/competition/cmd` | `cmd=start\|abort\|resume\|skip\|execute\|z_zero\|confirm\|gripper_open\|gripper_close\|gripper_zero\|tray_zero\|tray_next\|tray_to`（也接受 `action=` 别名）；`tray_to` 另需 `slot=0..2` | `execute`/`resume` 仅在 `DEBUG_PAUSE` 有效；`gripper_open/close` 转到示教角度；`gripper_zero` 把当前角度记为下限 |
-| `/api/competition/config` | `zpick ztray zplace zmax bstow bpick btray bplace gopen gclose gzmin bms gms lsps mcx mcy rcx rcy tol minconf maxiter xsign ysign nudge asps tspeed tms tsoft senter sstep sexit tenter tstep tvis tcx tcy ttol tstepms tmax tdir sblack sconfirm sclear srearm sinterval`，可选 `confirm=1` | 保存标定并可选确认（自动写 Flash） |
+| `/api/competition/cmd` | `cmd=start\|abort\|resume\|skip\|execute\|z_zero\|z_set_min\|z_set_max\|z_reset\|confirm\|gripper_open\|gripper_close\|gripper_zero\|gripper_reset\|tray_angles`（也接受 `action=` 别名）；`tray_angles` 可带 `tray0/tray1/tray2` | `z_set_min/max` 把当前 Z 记为上下限（动作 Z 超出会自动夹紧）；`z_reset`/`gripper_reset` 恢复默认标定；`tray_angles` 保存固定物料盘槽位角度 |
+| `/api/competition/config` | `zpick ztray zplace zmin zmax bstow bpick bplace gopen gclose gzmin tray0 tray1 tray2 bms gms lsps mcx mcy rcx rcy tol minconf maxiter xsign ysign nudge asps senter sstep sexit tenter tstep sblack sconfirm sclear srearm sinterval`，可选 `confirm=1` | 保存标定并可选确认（自动写 Flash） |
 | `/api/competition/teach` | `step=bstow\|bpick\|btray\|bplace\|gopen\|gclose\|zpick\|ztray\|zplace` | 把当前底座/夹爪角度或升降位置记录到该步骤并写 Flash |
 
 示例：

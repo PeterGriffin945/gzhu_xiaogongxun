@@ -44,7 +44,10 @@ static uint8_t s_step;
 static bool s_step_started;
 static bool s_wait_servo;
 static int64_t s_wait_until_ms;
+static uint8_t s_wait_channel;
+static uint16_t s_wait_settle_ms;
 static int32_t s_z_target;
+static uint8_t s_tray_slot;
 
 static int64_t now_ms(void)
 {
@@ -55,6 +58,14 @@ void manipulator_init(void)
 {
     s_status = MANIPULATOR_IDLE;
     s_last_error = ESP_OK;
+    s_tray_slot = 0;
+}
+
+void manipulator_set_tray_slot(uint8_t slot)
+{
+    if (slot < 3) {
+        s_tray_slot = slot;
+    }
 }
 
 void manipulator_configure(const manipulator_config_t *config)
@@ -63,6 +74,9 @@ void manipulator_configure(const manipulator_config_t *config)
         return;
     }
     s_config = *config;
+    if (s_tray_slot >= 3) {
+        s_tray_slot = 0;
+    }
 
     /* CH0 底座、CH8 夹爪都是 MG996R 180° 位置舵机：
        写绝对角度 0~180° 即到位并保持，不需要速度角/行程时间。
@@ -104,24 +118,28 @@ esp_err_t manipulator_start(manipulator_operation_t operation)
     return ESP_OK;
 }
 
-/* CH8 夹爪：MG996R 180° 位置舵机，写绝对角度并等待到位。 */
+/* CH8 夹爪：MG996R 180° 位置舵机，慢速缓动，等运动完成后再加稳定时间。 */
 static esp_err_t start_gripper(uint16_t angle, uint16_t settle_ms)
 {
     esp_err_t err = lu9685_move_deg(LU9685_CH_GRIPPER, (float)angle);
     if (err == ESP_OK) {
         s_wait_servo = true;
-        s_wait_until_ms = now_ms() + settle_ms;
+        s_wait_channel = LU9685_CH_GRIPPER;
+        s_wait_settle_ms = settle_ms;
+        s_wait_until_ms = 0;
     }
     return err;
 }
 
-/* CH0 底座：MG996R 180° 位置舵机，写绝对角度并等待到位。 */
+/* CH0 底座：MG996R 180° 位置舵机，慢速缓动，等运动完成后再加稳定时间。 */
 static esp_err_t start_base(uint16_t angle, uint16_t settle_ms)
 {
     esp_err_t err = lu9685_move_deg(LU9685_CH_BASE, (float)angle);
     if (err == ESP_OK) {
         s_wait_servo = true;
-        s_wait_until_ms = now_ms() + settle_ms;
+        s_wait_channel = LU9685_CH_BASE;
+        s_wait_settle_ms = settle_ms;
+        s_wait_until_ms = 0;
     }
     return err;
 }
@@ -135,7 +153,8 @@ static esp_err_t start_action(manipulator_action_t action)
         case ACTION_BASE_PICK:
             return start_base(s_config.base_pick, s_config.base_settle_ms);
         case ACTION_BASE_TRAY:
-            return start_base(s_config.base_tray, s_config.base_settle_ms);
+            return start_base(s_config.tray_angles[s_tray_slot],
+                              s_config.base_settle_ms);
         case ACTION_BASE_PLACE:
             return start_base(s_config.base_place, s_config.base_settle_ms);
         case ACTION_GRIPPER_OPEN:
@@ -186,6 +205,14 @@ manipulator_status_t manipulator_update(void)
     }
 
     if (s_wait_servo) {
+        if (lu9685_pos_move_active(s_wait_channel)) {
+            return s_status;
+        }
+        if (s_wait_until_ms == 0) {
+            /* 缓动刚完成，开始计算稳定时间 */
+            s_wait_until_ms = now_ms() + s_wait_settle_ms;
+            return s_status;
+        }
         if (now_ms() >= s_wait_until_ms) {
             advance_step();
         }

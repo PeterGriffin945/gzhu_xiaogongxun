@@ -26,8 +26,8 @@
 #define SETTINGS_COMP_KEY  "comp"
 #define SETTINGS_MAGIC     0x54554E45U   /* 'TUNE' */
 #define COMP_SETTINGS_MAGIC 0x434F4D50U  /* 'COMP' */
-/* v11：物料盘新增柔启动/柔停止时间，旧标定作废。 */
-#define COMP_SETTINGS_VERSION 11
+/* v14：取消 CH4 物料盘舵机，改为固定盘 + 3 个底座槽位角。 */
+#define COMP_SETTINGS_VERSION 14
 /* v2：速度/加速度单位从整步改为 1/16 微步，旧值必须丢弃后按新默认重来 */
 #define SETTINGS_VERSION   2
 #define SETTINGS_DEBOUNCE_US (2 * 1000 * 1000)

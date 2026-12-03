@@ -140,6 +140,9 @@ extern "C" {
 #define SERVO_PWM_FRAME_MS        20U
 #define SERVO_PULSE_MIN_US        500U
 #define SERVO_PULSE_MAX_US        2500U
+/* 底座位置舵机软件缓动：每 30ms 走 1°，约 33°/s；夹爪保持原来的快速响应 */
+#define SERVO_SLOW_STEP_DEG       1U
+#define SERVO_SLOW_STEP_MS        30U
 #define SERVO_BASE_TRAVEL_DEG     180.0f
 #define SERVO_BASE_MIN_DEG        0.0f
 #define SERVO_BASE_MAX_DEG        180.0f

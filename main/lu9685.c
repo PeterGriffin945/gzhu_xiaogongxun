@@ -56,6 +56,18 @@ static portMUX_TYPE s_pulse_mux = portMUX_INITIALIZER_UNLOCKED;
 static lu9685_pulse_t s_pulse[LU9685_MAX_CH];
 static bool s_pulse_task_ready;
 
+/* 位置舵机缓动状态：后台任务每 SERVO_SLOW_STEP_MS 走 SERVO_SLOW_STEP_DEG */
+typedef struct {
+    bool active;
+    uint8_t current_raw;
+    uint8_t target_raw;
+    int64_t next_us;
+    uint32_t gen;            /* 急停/声明姿态后丢弃旧的缓动写入 */
+} lu9685_slow_t;
+static lu9685_slow_t s_slow[LU9685_MAX_CH];
+/* 底座需要慢速缓动；夹爪保持原来的快速响应 */
+static bool s_slow_enabled[LU9685_MAX_CH];
+
 /* LU9685 单字节角度命令：[通道, 0~180]。
  * 芯片内部按 50Hz（20ms 帧）生成高电平 0.5~2.5ms 的 PWM：
  *   0° → 0.5ms，45° → 1.0ms，90° → 1.5ms，135° → 2.0ms，180° → 2.5ms。
@@ -74,6 +86,14 @@ static esp_err_t lu9685_write(uint8_t channel, uint8_t angle)
     }
     i2c_bus_unlock();
     return err;
+}
+
+static void stop_slow(uint8_t channel)
+{
+    taskENTER_CRITICAL(&s_pulse_mux);
+    s_slow[channel].active = false;
+    s_slow[channel].gen++;
+    taskEXIT_CRITICAL(&s_pulse_mux);
 }
 
 static void clear_pulse(uint8_t channel)
@@ -136,8 +156,36 @@ static void lu9685_pulse_task(void *arg)
             uint8_t ramp_angle = 0;
             bool ramp_fire = false;
             uint32_t ramp_gen = 0;
+            uint8_t slow_angle = 0;
+            bool slow_fire = false;
+            uint32_t slow_gen = 0;
 
             taskENTER_CRITICAL(&s_pulse_mux);
+            /* 位置舵机缓动：每 SERVO_SLOW_STEP_MS 写一个中间角度 */
+            if (s_mode[i] == LU9685_MODE_POSITION && s_slow[i].active &&
+                now >= s_slow[i].next_us) {
+                int cur = s_slow[i].current_raw;
+                int tgt = s_slow[i].target_raw;
+                if (cur < tgt) {
+                    cur += (int)SERVO_SLOW_STEP_DEG;
+                    if (cur > tgt) {
+                        cur = tgt;
+                    }
+                } else {
+                    cur -= (int)SERVO_SLOW_STEP_DEG;
+                    if (cur < tgt) {
+                        cur = tgt;
+                    }
+                }
+                s_slow[i].current_raw = (uint8_t)cur;
+                s_slow[i].next_us = now + (int64_t)SERVO_SLOW_STEP_MS * 1000;
+                if (cur == tgt) {
+                    s_slow[i].active = false;
+                }
+                slow_angle = (uint8_t)cur;
+                slow_fire = true;
+                slow_gen = s_slow[i].gen;
+            }
             if (s_pulse[i].active && s_pulse[i].ramped &&
                 now < s_pulse[i].deadline_us) {
                 int64_t elapsed = now - s_pulse[i].start_us;
@@ -166,6 +214,27 @@ static void lu9685_pulse_task(void *arg)
                 s_pulse[i].confirm_left = 0;
             }
             taskEXIT_CRITICAL(&s_pulse_mux);
+
+            if (slow_fire) {
+                taskENTER_CRITICAL(&s_pulse_mux);
+                bool slow_valid = (s_slow[i].gen == slow_gen);
+                taskEXIT_CRITICAL(&s_pulse_mux);
+                if (slow_valid) {
+                    esp_err_t serr = lu9685_write((uint8_t)i, slow_angle);
+                    taskENTER_CRITICAL(&s_pulse_mux);
+                    if (s_slow[i].gen == slow_gen) {
+                        if (serr == ESP_OK) {
+                            s_angles[i] = slow_angle;
+                        } else {
+                            /* 写失败：保持目标，下个 tick 继续 */
+                            s_slow[i].active = true;
+                            s_slow[i].next_us = now +
+                                (int64_t)SERVO_SLOW_STEP_MS * 1000;
+                        }
+                    }
+                    taskEXIT_CRITICAL(&s_pulse_mux);
+                }
+            }
 
             if (ramp_fire) {
                 taskENTER_CRITICAL(&s_pulse_mux);
@@ -249,7 +318,13 @@ esp_err_t lu9685_init(void)
         s_max_deg[i] = 180.0f;
         s_pulse[i].active = false;
         s_pulse[i].faulted = false;
+        s_slow[i].active = false;
+        s_slow[i].current_raw = LU9685_DEFAULT_CENTER;
+        s_slow[i].target_raw = LU9685_DEFAULT_CENTER;
+        s_slow_enabled[i] = false;
     }
+    /* 底座慢速缓动，夹爪保持快速 */
+    s_slow_enabled[LU9685_CH_BASE] = true;
     /* CH0 底座：MG996R 180° 位置舵机，写绝对角度 0~180° 即到位并保持 */
     s_mode[LU9685_CH_BASE] = LU9685_MODE_POSITION;
     s_travel_deg[LU9685_CH_BASE] = 180.0f;
@@ -306,9 +381,14 @@ esp_err_t lu9685_init(void)
         return err;
     }
 
-    lu9685_set_angle(LU9685_CH_BASE, LU9685_DEFAULT_CENTER);   /* 位置舵机回中位 */
-    lu9685_set_angle(LU9685_CH_TRAY, LU9685_DEFAULT_CENTER);   /* 连续舵机中位停转 */
-    lu9685_set_angle(LU9685_CH_GRIPPER, LU9685_DEFAULT_CENTER);/* 连续舵机中位停转 */
+    /* 位置舵机上电直接写一次中位，保证有确定姿态（缓动逻辑只在目标变化时启动） */
+    if (lu9685_write(LU9685_CH_BASE, LU9685_DEFAULT_CENTER) == ESP_OK) {
+        s_angles[LU9685_CH_BASE] = LU9685_DEFAULT_CENTER;
+    }
+    if (lu9685_write(LU9685_CH_GRIPPER, LU9685_DEFAULT_CENTER) == ESP_OK) {
+        s_angles[LU9685_CH_GRIPPER] = LU9685_DEFAULT_CENTER;
+    }
+    lu9685_set_angle(LU9685_CH_TRAY, LU9685_DEFAULT_CENTER);   /* 连续舵机中位停转（已不再使用） */
     ESP_LOGI(TAG, "LU9685 @0x%02X ready", s_addr);
     return ESP_OK;
 }
@@ -386,6 +466,7 @@ esp_err_t lu9685_set_mode(uint8_t channel, lu9685_mode_t mode)
     s_mode[channel] = mode;
     if (mode == LU9685_MODE_POSITION) {
         clear_pulse(channel);
+        stop_slow(channel);
         s_pos_deg[channel] = deg_from_raw(channel, s_angles[channel]);
     }
     return ESP_OK;
@@ -440,13 +521,45 @@ esp_err_t lu9685_move_deg(uint8_t channel, float deg)
         return ESP_ERR_INVALID_STATE;
     }
     uint8_t raw = raw_from_deg(channel, target);
-    esp_err_t err = lu9685_write(channel, raw);
-    if (err == ESP_OK) {
-        s_angles[channel] = raw;
-        s_pos_deg[channel] = target;
-        clear_pulse(channel);
+    if (!s_slow_enabled[channel]) {
+        /* 夹爪等通道保持原来的快速响应 */
+        esp_err_t err = lu9685_write(channel, raw);
+        if (err == ESP_OK) {
+            taskENTER_CRITICAL(&s_pulse_mux);
+            s_angles[channel] = raw;
+            s_slow[channel].active = false;
+            s_slow[channel].current_raw = raw;
+            s_slow[channel].target_raw = raw;
+            s_slow[channel].gen++;
+            taskEXIT_CRITICAL(&s_pulse_mux);
+            s_pos_deg[channel] = target;
+            clear_pulse(channel);
+        }
+        return err;
     }
-    return err;
+    /* 底座位置舵机不立即写死目标，交给后台任务逐度缓动 */
+    taskENTER_CRITICAL(&s_pulse_mux);
+    s_slow[channel].target_raw = raw;
+    if (!s_slow[channel].active) {
+        s_slow[channel].next_us = esp_timer_get_time() +
+                                  (int64_t)SERVO_SLOW_STEP_MS * 1000;
+    }
+    s_slow[channel].active = (s_slow[channel].current_raw != raw);
+    taskEXIT_CRITICAL(&s_pulse_mux);
+    s_pos_deg[channel] = target;
+    clear_pulse(channel);
+    return ESP_OK;
+}
+
+bool lu9685_pos_move_active(uint8_t channel)
+{
+    if (channel >= LU9685_MAX_CH) {
+        return false;
+    }
+    taskENTER_CRITICAL(&s_pulse_mux);
+    bool active = s_slow[channel].active;
+    taskEXIT_CRITICAL(&s_pulse_mux);
+    return active;
 }
 
 esp_err_t lu9685_step_deg(uint8_t channel, float delta_deg)
@@ -657,8 +770,14 @@ esp_err_t lu9685_set_target_angle(uint8_t channel, uint16_t angle)
     }
     if (s_mode[channel] == LU9685_MODE_POSITION) {
         float target = clamp_deg(channel, (float)angle);
+        uint8_t raw = raw_from_deg(channel, target);
+        stop_slow(channel);
+        taskENTER_CRITICAL(&s_pulse_mux);
+        s_slow[channel].current_raw = raw;
+        s_slow[channel].target_raw = raw;
+        taskEXIT_CRITICAL(&s_pulse_mux);
         s_pos_deg[channel] = target;
-        s_angles[channel] = raw_from_deg(channel, target);
+        s_angles[channel] = raw;
         return ESP_OK;
     }
     /* 连续通道的逻辑行程由 s_travel_deg 决定（CH0 为 360°，其余 180°） */
@@ -711,6 +830,7 @@ void lu9685_pulse_stop_all(void)
     for (int i = 0; i < LU9685_MAX_CH; ++i) {
         if (s_mode[i] == LU9685_MODE_POSITION) {
             clear_pulse((uint8_t)i);
+            stop_slow((uint8_t)i);
             continue;
         }
         if (s_pulse[i].active || i == LU9685_CH_TRAY) {
@@ -726,6 +846,7 @@ void lu9685_hold_all(void)
     for (int i = 0; i < LU9685_MAX_CH; ++i) {
         if (s_mode[i] == LU9685_MODE_POSITION) {
             clear_pulse((uint8_t)i);
+            stop_slow((uint8_t)i);
         }
     }
 }

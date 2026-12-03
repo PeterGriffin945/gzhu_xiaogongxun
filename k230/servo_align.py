@@ -34,6 +34,9 @@ FRAME_W = 640
 FRAME_H = 480
 CENTER_X = 320           # VGA 画面中心，也是 ESP 的默认目标点（可被 mcx/mcy 覆盖）
 CENTER_Y = 240
+# 物料盘理想位置：画面中间偏上，距顶面 1/3（480/3 = 160），不是画面正中央
+TRAY_TARGET_X = 320
+TRAY_TARGET_Y = 160
 ALIGN_RADIUS = 20        # 屏幕上的对准提示半径（最终由 ESP 容差判断）
 
 DETECTION_MS = 80        # 12.5 Hz
@@ -59,13 +62,23 @@ UART_RX_FUNC = FPIOA.UART1_RXD
 LINK_DEBUG = False       # True: 在 IDE 控制台打印收发统计（不写协议串口）
 
 # ROI 为 VGA(640x480) 坐标 (x, y, w, h)
-# TRAY：每个槽中心贴 1cm 黑胶带，用黑色阈值找离画面中心最近的胶带，
-#       ESP 据此小步转动 MG90S 直到胶带居中（托盘 ROI 按实车再调）。
-TRAY_THRESHOLDS = [(0, 30, -20, 20, -20, 20)]
+# TRAY：每个槽中心贴 1cm 黑胶带，用黑色阈值找离画面中心最近的胶带；
+#       若胶带被遮挡，再用圆检测找料盘边缘作为后备。
+#       ESP 先定时粗转 120°，再用小脉冲把胶带中心拉到目标点。
+#(30, 100, -51, 127, -28, 98)
+TRAY_THRESHOLDS = [(30, 100, -51, 127, -28, 100)]
+TRAY_USE_CIRCLES = True
+# 判定范围只保留目标点 (320,160) 附近的上方 1/3 区域，尽量排除另一个槽的胶带
+TRAY_ROI = (120, 40, 400, 240)
+TRAY_CIRCLE_ROI = TRAY_ROI
+TRAY_R_MIN = 40
+TRAY_R_MAX = 170
+TRAY_CIRCLE_THRESHOLD = 2500
 PROFILES = {
     MODE_MATERIAL: {"roi": (0, 70, 640, 340), "min_pixels": 400, "min_area": 400},
     MODE_RING:     {"roi": (40, 20, 560, 440), "min_pixels": 300, "min_area": 300},
-    MODE_TRAY:     {"roi": (160, 260, 320, 200), "min_pixels": 60, "min_area": 60,
+    # 1cm 黑胶带在画面里很大，面积阈值要比物料大得多
+    MODE_TRAY:     {"roi": TRAY_ROI, "min_pixels": 2000, "min_area": 2000,
                     "thresholds": TRAY_THRESHOLDS},
 }
 
@@ -257,6 +270,12 @@ try:
                         color=(255, 255, 255), thickness=1)
         img.draw_cross(CENTER_X, CENTER_Y, color=(255, 255, 255),
                        size=10, thickness=1)
+        if mode == MODE_TRAY:
+            # 物料盘目标点：距顶面 1/3（不是画面正中央）
+            img.draw_circle(TRAY_TARGET_X, TRAY_TARGET_Y, ALIGN_RADIUS,
+                            color=(255, 200, 0), thickness=2)
+            img.draw_cross(TRAY_TARGET_X, TRAY_TARGET_Y,
+                           color=(255, 200, 0), size=10, thickness=2)
 
         # 4. 分模式检测；IDLE 用 MATERIAL 配置做预览
         profile = PROFILES.get(mode)
@@ -272,25 +291,68 @@ try:
             except Exception:
                 pass
             blobs = detect_blobs(img, profile, True)
-            if not blobs and not STRICT_ROI:
+            # 托盘模式只认上方 1/3 的 ROI，不回退全图，避免抓到另一个槽的胶带
+            if not blobs and not STRICT_ROI and mode != MODE_TRAY:
                 blobs = detect_blobs(img, profile, False)
 
-        if mode == MODE_TRAY and blobs:
-            # 托盘：按水平位置取离画面中心最近的黑胶带（只关心 cx）
-            blob = min(blobs, key=lambda b: abs(b.cx() - CENTER_X))
+        # 托盘模式：优先黑胶带；没有胶带时用圆检测找料盘边缘作为后备
+        tray_circle = None
+        blob = None
+        if mode == MODE_TRAY:
+            if blobs:
+                blob = min(blobs,
+                           key=lambda b: (b.cx() - TRAY_TARGET_X) ** 2 +
+                                         (b.cy() - TRAY_TARGET_Y) ** 2)
+            elif TRAY_USE_CIRCLES:
+                blob = None
+                try:
+                    circles = img.find_circles(
+                        roi=TRAY_CIRCLE_ROI,
+                        x_stride=2, y_stride=2,
+                        threshold=TRAY_CIRCLE_THRESHOLD,
+                        r_min=TRAY_R_MIN, r_max=TRAY_R_MAX, r_step=2,
+                    )
+                    if circles:
+                        tray_circle = min(
+                            circles,
+                            key=lambda c: (c.x() - TRAY_TARGET_X) ** 2 +
+                                          (c.y() - TRAY_TARGET_Y) ** 2)
+                except Exception:
+                    tray_circle = None
         else:
             blob = max(blobs, key=lambda b: b.pixels()) if blobs else None
-        detected = blob is not None
-        color = code_to_color(blob.code()) if (detected and mode != MODE_TRAY) else COLOR_UNKNOWN
-        cx = blob.cx() if detected else 0
-        cy = blob.cy() if detected else 0
-        area = min(blob.area(), 65535) if detected else 0
-        w = blob.w() if detected else 0
-        h = blob.h() if detected else 0
+
+        detected = (blob is not None) or (tray_circle is not None)
+        r = 0
+        if tray_circle is not None:
+            cx = tray_circle.x()
+            cy = tray_circle.y()
+            r = tray_circle.r()
+            area = min(int(math.pi * r * r), 65535)
+            w = r * 2
+            h = r * 2
+            confidence = 80
+            color = COLOR_UNKNOWN
+        elif blob is not None:
+            color = code_to_color(blob.code()) if mode != MODE_TRAY else COLOR_UNKNOWN
+            cx = blob.cx()
+            cy = blob.cy()
+            area = min(blob.area(), 65535)
+            w = blob.w()
+            h = blob.h()
+        else:
+            color = COLOR_UNKNOWN
+            cx = 0
+            cy = 0
+            area = 0
+            w = 0
+            h = 0
 
         if detected:
-            dx = cx - CENTER_X
-            dy = cy - CENTER_Y
+            target_x = TRAY_TARGET_X if mode == MODE_TRAY else CENTER_X
+            target_y = TRAY_TARGET_Y if mode == MODE_TRAY else CENTER_Y
+            dx = cx - target_x
+            dy = cy - target_y
             aligned = math.sqrt(dx * dx + dy * dy) <= ALIGN_RADIUS
             if color == stable_color:
                 stable_count += 1
@@ -306,7 +368,9 @@ try:
 
         stable = stable_count >= STABLE_FRAMES
         confidence = 0
-        if detected and w > 0 and h > 0:
+        if tray_circle is not None:
+            confidence = 80
+        elif detected and w > 0 and h > 0:
             confidence = max(1, min(100, blob.pixels() * 100 // (w * h)))
 
         # IDLE 预览也上报（mode 仍为 0）：比赛逻辑只认 MATERIAL/RING，不受影响，
@@ -323,10 +387,14 @@ try:
         # 5. 屏幕显示
         if detected:
             if mode == MODE_TRAY:
-                name, ui_color = "TAPE", (210, 210, 210)
+                name = "DISH" if tray_circle is not None else "TAPE"
+                ui_color = (210, 210, 210)
             else:
                 name, ui_color = COLOR_STYLES.get(color, ("UNKNOWN", (255, 255, 255)))
-            img.draw_rectangle(blob.rect(), color=ui_color, thickness=2)
+            if tray_circle is not None:
+                img.draw_circle(cx, cy, r, color=ui_color, thickness=2)
+            else:
+                img.draw_rectangle(blob.rect(), color=ui_color, thickness=2)
             img.draw_cross(cx, cy, color=ui_color, size=8, thickness=2)
             img.draw_line(CENTER_X, CENTER_Y, cx, cy,
                           color=(255, 255, 0), thickness=1)

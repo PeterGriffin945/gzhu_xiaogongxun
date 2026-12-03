@@ -35,6 +35,9 @@ esp_err_t lu9685_step_deg(uint8_t channel, float delta_deg);
 /** 当前逻辑角度（度）。 */
 float lu9685_get_pos_deg(uint8_t channel);
 
+/** 位置舵机缓动是否仍在进行。 */
+bool lu9685_pos_move_active(uint8_t channel);
+
 esp_err_t lu9685_init(void);
 bool lu9685_available(void);
 bool lu9685_pulse_ready(void);

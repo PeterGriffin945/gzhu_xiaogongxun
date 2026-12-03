@@ -64,6 +64,10 @@ typedef struct {
     uint8_t tray_speed_angle;
     uint32_t tray_index_ms;
     uint32_t tray_soft_ms;     /* 物料盘柔启动/柔停止时间 */
+    /* 视觉对中：固定用 86° 正转 / 94° 反转；900ms ≈ 60° */
+    uint8_t tray_vision_speed; /* 正转速度角，反转自动取 180-该值 */
+    uint32_t tray_vision_ms60; /* 转 60° 的时间 ms */
+    uint32_t tray_vision_step_ms; /* 单次视觉修正脉冲 ms */
     /* 盲走距离 mm（正=前进，负=后退）：横线 → 第一个物料/靶环、物料之间的间距、
        抓完 3 个后回到黑线的距离。必须按实车标定。 */
     int32_t source_enter_mm;
@@ -109,6 +113,19 @@ typedef struct {
 esp_err_t competition_init(void);
 esp_err_t competition_start(void);
 void competition_abort(competition_error_t error);
+
+/**
+ * @brief 设置升降上下限（优先于动作 Z）
+ *
+ * 若动作 Z 超出新限位，会被自动夹紧到限位内并保存；用于保证物理限位始终最高优先级。
+ */
+esp_err_t competition_set_z_limits(int32_t z_min, int32_t z_max);
+
+/** 恢复默认升降限位与动作 Z（恢复模式，防止标定后调不回来）。 */
+esp_err_t competition_reset_z_limits(void);
+
+/** 恢复默认夹爪标定（张开 120° / 夹紧 60° / 零位下限 0）。 */
+esp_err_t competition_reset_gripper(void);
 
 /**
  * @brief 是否处于“逢横线即停”的人工抓取暂停
