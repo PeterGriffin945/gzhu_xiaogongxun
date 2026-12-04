@@ -1189,13 +1189,12 @@ static void update_manipulator_state(bool source)
         }
         s_picked_count++;
         if (s_lap_mode) {
-            /* 三趟：本趟只取 1 件，按里程计净位移退回横线后去靶区 */
-            float dx = 0.0f, dy = 0.0f;
-            s_ignore_next_state = COMPETITION_TARGET_TRAVEL;
-            chassis_get_odometry(&dx, &dy);
-            start_blind_move_xy(-dx, -dy,
-                s_config.station_ignore_mm > 0 ? COMPETITION_IGNORE_LINES
-                                               : s_ignore_next_state);
+            /* 三趟：本趟只取 1 件。回零后先向左抵消进站右移，再向前盲走
+               station_ignore_mm，途中忽略横线，之后直接循迹去靶区。
+               不要原路倒退：退到进站横线会再次触发抓取。 */
+            start_blind_move_xy(-(float)s_config.source_side_mm,
+                                (float)s_config.station_ignore_mm,
+                                COMPETITION_TARGET_TRAVEL);
             return;
         }
         if (s_batch_picks > 0) {
@@ -1233,13 +1232,10 @@ static void update_manipulator_state(bool source)
                                  COMPETITION_FINISHED);
                 return;
             }
-            /* 三趟：按里程计净位移退回横线，再直行忽略本区域后续横线 */
-            float dx = 0.0f, dy = 0.0f;
-            s_ignore_next_state = COMPETITION_SOURCE_TRAVEL;
-            chassis_get_odometry(&dx, &dy);
-            start_blind_move_xy(-dx, -dy,
-                s_config.station_ignore_mm > 0 ? COMPETITION_IGNORE_LINES
-                                               : s_ignore_next_state);
+            /* 三趟：回零后继续向前盲走 station_ignore_mm，途中忽略横线，
+               之后直接循迹回源站。不要原路倒退，否则会再次触发摆放/站点。 */
+            start_blind_move_xy(0.0f, (float)s_config.station_ignore_mm,
+                                COMPETITION_SOURCE_TRAVEL);
             return;
         }
         if (s_placed_count >= 3) {

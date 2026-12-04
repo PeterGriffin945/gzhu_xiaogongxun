@@ -650,7 +650,7 @@ letter-spacing:0;text-transform:none}
         <label class="field">源站第一件前进 mm（sside/sfwd 为 0 时用）<input type="number" data-cfg="senter"></label>
         <label class="field">靶区第一件前进 mm<input type="number" data-cfg="tenter"></label>
         <label class="field">靶区圆环间距 mm<input type="number" data-cfg="tstep"></label>
-        <label class="field">站点后盲走忽略 mm（默认 300，0=关闭）<input type="number" data-cfg="signore"></label>
+        <label class="field">回零后前盲/忽略横线 mm（默认 300，0=关闭）<input type="number" data-cfg="signore"></label>
       </div>
       <div class="btnrow" style="margin-top:6px">
         <button id="srcBlindRun" class="primary" style="flex:1 1 100%">
@@ -667,7 +667,9 @@ letter-spacing:0;text-transform:none}
         在此基础上，第 n 趟再往前加 <b>(n-1)×sstep</b>（sstep 在“高级参数”里填，正=前进；
         本按钮也会一并保存 sstep）。<br>
         靶区 = <b>tenter + (n-1)×tstep</b> mm（正=前进）。<br>
-        取/放完成后按对应距离原路退回横线，再继续循迹。<br>
+        取料回零后：先向左 <b>-sside</b>，再向前盲走 <b>signore</b>；<br>
+        放料回零后：直接向前盲走 <b>signore</b>。<br>
+        两段都不检测横线，走过的黑横线直接冲过去；之后恢复循迹。<br>
         第三趟放完：位置模式连续<b>倒退 3×sstep + 70mm</b> 回发车区，然后结束。
       </div>
     </div>

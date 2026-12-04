@@ -28,8 +28,8 @@ ESP32-S3（ESP-IDF 6.1 / FreeRTOS 1000Hz）麦克纳姆轮工程车，K230D 视�
 
 当前构建：
 
-- `helloworld.bin = 0x102380`（约 1.01 MiB），2MB Flash / 1500K app 分区剩余 **31%**。
-- `main/` 约 11,389 行 C/H；`k230/` 约 1,712 行 Python（含历史参考脚本）。
+- `helloworld.bin = 0x1023D0`（约 1.01 MiB），2MB Flash / 1500K app 分区剩余 **31%**。
+- `main/` 约 11,387 行 C/H；`k230/` 约 1,712 行 Python（含历史参考脚本）。
 - `idf.py build` 通过；网页内嵌 JS 已做语法与 DOM 引用校验。
 
 > 说明：硬件行为未变；本次改动完成编译验证，但**尚未做实车冒烟**。
@@ -353,26 +353,26 @@ MANUAL → ARM_STOW（夹爪张开 → Z 运输位 → 底座 90°）
 → SOURCE_PREP：Z 运输位 → 底座 base_pick(0°) → 等 base_settle_ms
 → SOURCE_IDENTIFY：K230 MATERIAL；稳定后 SOURCE_ALIGN 对位
 → SOURCE_PICK_LOAD：取 1 件，装 1 号槽（`tray_angles[0]`；PICK_AND_LOAD，结束在 90°）
-→ BLIND_MOVE：按源站距离原路退回横线
-→ IGNORE_LINES：直行 station_ignore_mm（默认 300mm），忽略本区域第 2、3 条横线
+→ 回零后：先向左 -source_side_mm（抵消进站右移），再向前盲走
+    station_ignore_mm（默认 300mm）；位置模式忽略途中横线
 → TARGET_TRAVEL：循迹到靶站横线 → TARGET_BRAKE
 → BLIND_MOVE：盲走到第 n 个圆环
 → TARGET_IDENTIFY：K230 RING → TARGET_ALIGN 视觉对位
 → TARGET_SELECT：确认本趟装的 1 号槽（`tray_angles[0]`）有料
 → TARGET_PLACE：从托盘取料 → 底座 base_place(0°) → 降到 z_ground_place →
     松开 → 升回运输位 → 收臂 90°（UNLOAD_AND_PLACE）
-→ n<3：按靶区距离原路退回横线 →
-    IGNORE_LINES 直行 station_ignore_mm，忽略靶区第 2、3 条横线 → SOURCE_TRAVEL（下一趟）
+→ n<3：回零后继续向前盲走 station_ignore_mm（忽略途中横线）→ SOURCE_TRAVEL（下一趟）
 
 n=3 放置完成 → BLIND_MOVE：连续倒退 3×source_step_mm + 70mm 回发车区 → FINISHED
 ```
 
 - 源站/靶站横线由 8 路探头识别；**每个区域只认第 1 条横线**。
-  取/放回线后先进入 `IGNORE_LINES`：位置模式直行 `station_ignore_mm`
-  （默认 300mm，物料区/靶区共用），期间不启用站点检测，跳过第 2、3 条横线；
-  走完再恢复循迹。进入 TRAVEL 时站点检测会重新武装，下一区域的第 1 条线才触发。
-- 取/放完成后按**里程计净位移**（入站盲走 + 视觉对位 + 搜索/提示）反向盲走回线，
-  再继续循迹；仍是轮步开环推算，打滑会累积误差，需要实车验证。
+- 取料回零后**不是原路倒退**：先向左 `-source_side_mm` 抵消进站右移，
+  再向前盲走 `station_ignore_mm`（默认 300mm）；放料回零后直接向前盲走
+  同一距离。两段都用位置模式，期间不启用站点检测，所以遇到的第 2、3 条
+  横线会被直接冲过去，不会再次触发抓/放。走完进入 TRAVEL，恢复循迹并重新武装
+  站点检测，只识别下一区域的第一条横线。
+- 这两段是开环轮步直走，不按里程计回原点；打滑会累积误差，需要实车验证。
 - 第三趟放完后不直接结束：位置模式连续**倒退** `3 × source_step_mm + 70mm`
   回发车区，再进入 `FINISHED` 停车（默认 `source_step_mm=150` 时约 520mm）。
   这段是开环直退，不循迹。
