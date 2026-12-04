@@ -298,7 +298,9 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
       一键抓取只在 SOURCE_ALIGN 阶段驱动底盘；若状态一直停在 SOURCE_IDENTIFY，
       说明 K230 没识别到物料，先看 K230 屏幕的 raw/pass 色块数。<br>
       三连抓从第 1 个物料前直接开始，每抓完 1 个按下方“间距 mm”盲走一步
-      （正数=前进 Vy&gt;0，即画面左侧方向），抓满 3 个后结束。
+      （正数=前进 Vy&gt;0，即画面左侧方向），抓满 3 个后结束。<br>
+      装盘顺序固定为<b>最里侧 → 外侧</b>：第 1 个 → 3 号槽（180°），
+      第 2 个 → 2 号槽，第 3 个 → 1 号槽（≈102°），避免底座旋转碰到已放物料。
     </div>
     <div class="flow">
       <span class="node">收臂</span><span class="arw">→</span>

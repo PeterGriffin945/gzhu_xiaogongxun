@@ -404,12 +404,23 @@ static bool enter_state(void)
             /* 对位用和手动遥控相同的速度控制，先切回 MANUAL 并停车 */
             chassis_stop();
             break;
-        case COMPETITION_SOURCE_PICK_LOAD:
-            /* 固定物料盘：第 n 个物料放到 tray_angles[n] 对应的槽位 */
-            s_current_tray_slot = s_picked_count;
+        case COMPETITION_SOURCE_PICK_LOAD: {
+            /* 固定物料盘装盘顺序：
+               - 三连抓/完整流程：先从最里侧放起，避免旋转时碰到已放物料
+                 第 1 个 → tray_angles[2]（180°）、第 2 个 → [1]、第 3 个 → [0]（≈102°）；
+               - 单次抓取仍落 tray_angles[0]（1 号槽）。
+               下标统一由托盘槽位台账使用，颜色记录不受影响。 */
+            uint8_t idx = s_picked_count < TRAY_SLOT_COUNT
+                              ? s_picked_count : (TRAY_SLOT_COUNT - 1);
+            if (s_batch_picks == 1) {
+                s_current_tray_slot = idx;
+            } else {
+                s_current_tray_slot = (uint8_t)(TRAY_SLOT_COUNT - 1 - idx);
+            }
             manipulator_set_tray_slot(s_current_tray_slot);
             err = manipulator_start(MANIPULATOR_OP_PICK_AND_LOAD);
             break;
+        }
         case COMPETITION_BLIND_MOVE:
             if (!stepper_chassis_enabled()) {
                 abort_locked(COMPETITION_ERROR_CHASSIS);

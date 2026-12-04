@@ -14,6 +14,8 @@
 - CH0 底座 180° 位置舵机，慢速缓动（1°/30ms）。
 - CH8 夹爪 180° 位置舵机，快速响应；有闭爪零位下限。
 - CH4 物料盘已取消；物料盘固定，3 槽由 `tray_angles[3]` 定位。
+  三连抓/完整流程**从最里侧槽开始装**：第 1 个 → `tray_angles[2]`（180°），
+  第 2 个 → `[1]`，第 3 个 → `[0]`（≈102°）；单次抓取仍放 `[0]`。
 - 自动流程当前只做 **“赛道取料 → 装盘”**（3 个物料），抓满即 `FINISHED`；
   靶环 `TARGET_*` 与 `UNLOAD_AND_PLACE` 保留但不会进入。
 - 网页：
@@ -82,7 +84,7 @@ idf.py build
 idf.py -p COMx flash monitor
 ```
 
-最近构建：`helloworld.bin = 0xF9B50`，0 warning / 0 error，app 分区剩余 33%。
+最近构建：`helloworld.bin = 0xF9C50`，0 warning / 0 error，app 分区剩余 33%。
 
 > 本机 Git Bash 调用 PowerShell 时需 `Remove-Item Env:MSYSTEM`，否则 idf.py 会打印 MSys 警告。
 
@@ -150,7 +152,9 @@ MANUAL
 → SOURCE_ALIGN：按 vx/vy 速度平移，进入准星/容差后停车
 → SOURCE_PICK_LOAD：
     底座 0° → 下降到 z_ground_pick → 夹爪张开 → 夹紧
-    → 升 z_transport → 底座 tray_angles[picked] → 降 z_tray
+    → 升 z_transport → 底座 tray_angles[2-picked] → 降 z_tray
+      （三连抓/完整流程从最里侧放起：180° → 140° → ≈102°，避免碰已放物料；
+        单次抓取仍落 tray_angles[0]）
     → 夹爪张开 → 升 z_transport → 底座 90°
 → picked<3：BLIND_MOVE(source_step_mm) → SOURCE_PREP → …（共 3 个）
 → picked=3：FINISHED
