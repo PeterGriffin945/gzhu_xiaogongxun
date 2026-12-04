@@ -423,11 +423,13 @@ letter-spacing:0;text-transform:none}
       <div class="statusline" style="color:var(--dim)">
         <b>完整比赛（三趟）</b>：点“启动完整比赛”后自动执行：
         循迹到源站横线 → 盲走到第 1/2/3 个物料（第 n 趟距离 =
-        enter + (n-1)×step）→ 取 1 件装车 → 原路回线 → 循迹到靶站横线 →
+        enter + (n-1)×step）→ 取 1 件装车 → 收臂回零 →
+        视野下（底盘左）70mm → 视野左（底盘前）70mm → 循迹到靶站横线 →
         盲走到第 1/2/3 个圆环 → K230 圆环对位 → 从托盘取料放到地面 →
-        收臂回线 → 下一趟；第三趟放完结束。每趟只取 1 件、放 1 件。<br>
-        取/放回线后先直行 <b>station_ignore_mm</b>（默认 300mm），忽略同区域
-        第 2、3 条横线，再恢复循迹。<br>
+        收臂同样左 70 / 前 70 → 下一趟；第三趟放完倒退回发车区结束。
+        每趟只取 1 件、放 1 件。<br>
+        这两段 70mm 用位置模式，途中黑横线直接冲过去，不会再次触发抓/放；
+        走完恢复循迹。<br>
         一键抓取在 SOURCE_IDENTIFY（盲走后找不到物料时，先朝偶发 detected 方向
         做 10mm 小步试探，再做左右 25mm / 前后 30mm 的四向十字微扫）和
         SOURCE_ALIGN 阶段会驱动底盘，请保持周围安全；
@@ -650,7 +652,7 @@ letter-spacing:0;text-transform:none}
         <label class="field">源站第一件前进 mm（sside/sfwd 为 0 时用）<input type="number" data-cfg="senter"></label>
         <label class="field">靶区第一件前进 mm<input type="number" data-cfg="tenter"></label>
         <label class="field">靶区圆环间距 mm<input type="number" data-cfg="tstep"></label>
-        <label class="field">回零后前盲/忽略横线 mm（默认 300，0=关闭）<input type="number" data-cfg="signore"></label>
+        <label class="field">旧参数：站点后忽略 mm（三趟已固定 70）<input type="number" data-cfg="signore"></label>
       </div>
       <div class="btnrow" style="margin-top:6px">
         <button id="srcBlindRun" class="primary" style="flex:1 1 100%">
@@ -667,9 +669,10 @@ letter-spacing:0;text-transform:none}
         在此基础上，第 n 趟再往前加 <b>(n-1)×sstep</b>（sstep 在“高级参数”里填，正=前进；
         本按钮也会一并保存 sstep）。<br>
         靶区 = <b>tenter + (n-1)×tstep</b> mm（正=前进）。<br>
-        取料回零后：先向左 <b>-sside</b>，再向前盲走 <b>signore</b>；<br>
-        放料回零后：直接向前盲走 <b>signore</b>。<br>
-        两段都不检测横线，走过的黑横线直接冲过去；之后恢复循迹。<br>
+        取料回零后：<b>视野下 = 底盘左 70mm</b> → <b>视野左 = 底盘前 70mm</b>；<br>
+        放料回零后同样左 70 / 前 70。<br>
+        这两段是位置模式，不检测横线，走过的黑横线直接冲过去；之后恢复循迹。<br>
+        （signore 仅为旧流程保留，三趟已不使用。）<br>
         第三趟放完：位置模式连续<b>倒退 3×sstep + 70mm</b> 回发车区，然后结束。
       </div>
     </div>
@@ -2136,7 +2139,7 @@ function renderParams(j) {
     `source_enter_mm = ${v("senter")}   # 源站第一件前进 mm（sside/sfwd 为 0 时用）`,
     `target_enter_mm = ${v("tenter")}   # 靶区第一件前进 mm`,
     `target_step_mm  = ${v("tstep")}    # 靶区圆环间距 mm`,
-    `station_ignore_mm = ${v("signore")} # 回线后直行忽略横线 mm`,
+    `station_ignore_mm = ${v("signore")} # 旧字段；三趟回零固定左/前 70mm`,
     "",
     `material_target_cx = ${v("mcx")}  material_target_cy = ${v("mcy")}`,
     `vision_tolerance_px = ${v("tol")}  vision_min_confidence = ${v("minconf")}`,
@@ -2384,10 +2387,9 @@ function renderComp(j) {
         } else if (j.state === "BLIND_MOVE") {
           const carrying = (j.picked || 0) > (j.placed || 0);
           progressText = `第 ${lapNo}/3 趟：` +
-            (carrying ? "盲走到靶区圆环 / 回线…" : "盲走到物料 / 回线…");
+            (carrying ? "盲走到靶区圆环 / 回零脱离…" : "盲走到物料 / 回零脱离…");
         } else if (j.state === "IGNORE_LINES") {
-          progressText = `第 ${lapNo}/3 趟：直行 ${j.cfg.signore || 300} mm ` +
-            "忽略本区域后续横线…";
+          progressText = `第 ${lapNo}/3 趟：左/前 70mm 脱离（旧状态）…`;
         } else if (j.state === "TARGET_TRAVEL" || j.state === "TARGET_BRAKE") {
           progressText = `第 ${lapNo}/3 趟：循迹前往靶区…`;
         } else if (j.state === "TARGET_IDENTIFY") {

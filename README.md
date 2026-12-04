@@ -28,8 +28,8 @@ ESP32-S3（ESP-IDF 6.1 / FreeRTOS 1000Hz）麦克纳姆轮工程车，K230D 视�
 
 当前构建：
 
-- `helloworld.bin = 0x1023D0`（约 1.01 MiB），2MB Flash / 1500K app 分区剩余 **31%**。
-- `main/` 约 11,387 行 C/H；`k230/` 约 1,712 行 Python（含历史参考脚本）。
+- `helloworld.bin = 0x102460`（约 1.01 MiB），2MB Flash / 1500K app 分区剩余 **31%**。
+- `main/` 约 11,394 行 C/H；`k230/` 约 1,712 行 Python（含历史参考脚本）。
 - `idf.py build` 通过；网页内嵌 JS 已做语法与 DOM 引用校验。
 
 > 说明：硬件行为未变；本次改动完成编译验证，但**尚未做实车冒烟**。
@@ -353,26 +353,27 @@ MANUAL → ARM_STOW（夹爪张开 → Z 运输位 → 底座 90°）
 → SOURCE_PREP：Z 运输位 → 底座 base_pick(0°) → 等 base_settle_ms
 → SOURCE_IDENTIFY：K230 MATERIAL；稳定后 SOURCE_ALIGN 对位
 → SOURCE_PICK_LOAD：取 1 件，装 1 号槽（`tray_angles[0]`；PICK_AND_LOAD，结束在 90°）
-→ 回零后：先向左 -source_side_mm（抵消进站右移），再向前盲走
-    station_ignore_mm（默认 300mm）；位置模式忽略途中横线
+→ 回零后：先向视野下（底盘左）70mm，再向视野左（底盘前）70mm；
+    位置模式，途中横线直接忽略
 → TARGET_TRAVEL：循迹到靶站横线 → TARGET_BRAKE
 → BLIND_MOVE：盲走到第 n 个圆环
 → TARGET_IDENTIFY：K230 RING → TARGET_ALIGN 视觉对位
 → TARGET_SELECT：确认本趟装的 1 号槽（`tray_angles[0]`）有料
 → TARGET_PLACE：从托盘取料 → 底座 base_place(0°) → 降到 z_ground_place →
     松开 → 升回运输位 → 收臂 90°（UNLOAD_AND_PLACE）
-→ n<3：回零后继续向前盲走 station_ignore_mm（忽略途中横线）→ SOURCE_TRAVEL（下一趟）
+→ n<3：回零后同样左 70mm / 前 70mm（忽略途中横线）→ SOURCE_TRAVEL（下一趟）
 
 n=3 放置完成 → BLIND_MOVE：连续倒退 3×source_step_mm + 70mm 回发车区 → FINISHED
 ```
 
 - 源站/靶站横线由 8 路探头识别；**每个区域只认第 1 条横线**。
-- 取料回零后**不是原路倒退**：先向左 `-source_side_mm` 抵消进站右移，
-  再向前盲走 `station_ignore_mm`（默认 300mm）；放料回零后直接向前盲走
-  同一距离。两段都用位置模式，期间不启用站点检测，所以遇到的第 2、3 条
-  横线会被直接冲过去，不会再次触发抓/放。走完进入 TRAVEL，恢复循迹并重新武装
-  站点检测，只识别下一区域的第一条横线。
+- 取/放回零后**不是原路倒退**，固定按摄像头视野方向脱离：
+  **视野下 = 底盘左 70mm（dx=-70）→ 视野左 = 底盘前 70mm（dy=+70）**。
+  两段都用位置模式，期间不启用站点检测，所以遇到的第 2、3 条横线会被直接
+  冲过去，不会再次触发抓/放。走完进入 TRAVEL，恢复循迹并重新武装站点检测，
+  只识别下一区域的第一条横线。
 - 这两段是开环轮步直走，不按里程计回原点；打滑会累积误差，需要实车验证。
+- `station_ignore_mm` / `signore` 现在仅为旧流程保留；三趟回零动作固定 70/70。
 - 第三趟放完后不直接结束：位置模式连续**倒退** `3 × source_step_mm + 70mm`
   回发车区，再进入 `FINISHED` 停车（默认 `source_step_mm=150` 时约 520mm）。
   这段是开环直退，不循迹。
@@ -536,10 +537,10 @@ A5 5A | ver 0x01 | type | seq | len | payload | CRC8(0x07)
 > 三趟流程只用 `tray_angles[0]` 这一个槽位；`tray_angles[1]/[2]` 保留在配置里
 > 仅给一键调试/旧流程用，网页不再单独标定。
 
-补充项：三趟盲走距离、站点后忽略距离、视觉基准/容差、K230 翻转、高级参数。
+补充项：三趟盲走距离、视觉基准/容差、K230 翻转、高级参数。
 其中**靶区放置 Z**（`zplace`）在高级参数里填，不得高于工位上（可相等），三趟靶区放置用它。
-**站点后盲走忽略**（`signore`，默认 300mm）在“三趟盲走距离”组里填：
-取/放回线后直行该距离，跳过同一区域第 2、3 条横线；0 表示关闭。
+三趟取/放回零后固定 **视野下=底盘左 70mm → 视野左=底盘前 70mm**，
+位置模式忽略途中横线；`signore`/`station_ignore_mm` 仅为旧流程保留。
 最后点“保存全部标定”（等价 `/api/competition/config?confirm=1`）。
 
 #### 巡线 → 第 1 个物料盲走
@@ -654,9 +655,9 @@ A5 5A | ver 0x01 | type | seq | len | payload | CRC8(0x07)
   `target_enter_mm=150`、`target_step_mm=150`。
   第 n 趟源站 = 第一件距离 + (n-1)×`source_step_mm`；
   靶区 = `target_enter_mm` + (n-1)×`target_step_mm`。
-  `station_ignore_mm=300`：取/放回线后直行忽略同区域第 2/3 条横线的距离，
-  物料区/靶区共用；0 关闭。
-  `source_exit_mm` 只保存/校验，不参与动作（回线用反向盲走）。
+  取/放回零后固定 **左 70mm → 前 70mm**（位置模式，忽略途中横线），
+  不再使用 `station_ignore_mm`；该字段仅为旧流程保留。
+  `source_exit_mm` 只保存/校验，不参与动作。
 - **靶区放置**：三趟复用 `UNLOAD_AND_PLACE`，高度用 `z_ground_place`、角度用
   `base_place`，放完收臂到 90°。`z_ground_place` 需在网页高级参数里标定，
   且不得高于工位上（`z_transport`，可相等），否则完整比赛拒绝启动。
@@ -691,8 +692,10 @@ A5 5A | ver 0x01 | type | seq | len | payload | CRC8(0x07)
 8. **Web 无鉴权、全 GET**：只适合隔离局域网/热点；公网暴露需加 POST/Token/CSRF。
 9. **单网络**：仅一个 SSID + AP 兜底，不支持多 AP 记忆。
 10. **升降动作超时**：低速 1600 微步/秒下 Z 行程较长，极端配置可能触及 180s 超时。
-11. **三趟回线是里程计反向盲走**：已把入站、视觉对位、搜索/提示位移计入；
-    但轮步开环推算仍会因打滑累积误差，首次实车要确认每次取/放后都能重新压到循迹线。
+11. **三趟取/放回零后固定左 70mm / 前 70mm 脱离**：位置模式，不按里程计回原点，
+    也不做站点检测；70mm 是开环轮步，打滑会累积误差，首次实车要确认每次
+    取/放后都能重新压到循迹线。若现场需要更长脱离距离，改
+    `COMPETITION_POST_ACTION_LEFT_MM/FORWARD_MM`。
 12. **靶区盲走到位后不做十字搜索**：若圆环不在视野内，只等 12s 后
     `VISION_TIMEOUT`；先把 `tenter/tstep` 标定准，必要时再扩展目标搜索。
 13. **三趟总时限已放宽到 600s**（`COMPETITION_RUN_LIMIT_MS`）：3 次取 + 3 次放 +

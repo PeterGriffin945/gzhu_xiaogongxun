@@ -60,6 +60,10 @@
 #define COMPETITION_ACTION_TIMEOUT_MS 180000
 /* 第三趟放完后倒退回车发区：3 个物料间距 + 70mm */
 #define COMPETITION_RETURN_EXTRA_MM 70.0f
+/* 取/放回零后的脱离动作（摄像头 90° 安装）：
+   视野下 = 底盘左（dx=-70），视野左 = 底盘前（dy=+70）。 */
+#define COMPETITION_POST_ACTION_LEFT_MM     70.0f
+#define COMPETITION_POST_ACTION_FORWARD_MM  70.0f
 #define COMPETITION_BRAKE_TIMEOUT_MS 1800
 #define COMPETITION_BRAKE_MARGIN_MS 800
 #define COMPETITION_SENSOR_TIMEOUT_MS 500
@@ -1189,11 +1193,11 @@ static void update_manipulator_state(bool source)
         }
         s_picked_count++;
         if (s_lap_mode) {
-            /* 三趟：本趟只取 1 件。回零后先向左抵消进站右移，再向前盲走
-               station_ignore_mm，途中忽略横线，之后直接循迹去靶区。
+            /* 三趟：本趟只取 1 件。回零后按摄像头视野方向脱离：
+               视野下（底盘左）-70mm → 视野左（底盘前）+70mm，再循迹去靶区。
                不要原路倒退：退到进站横线会再次触发抓取。 */
-            start_blind_move_xy(-(float)s_config.source_side_mm,
-                                (float)s_config.station_ignore_mm,
+            start_blind_move_xy(-COMPETITION_POST_ACTION_LEFT_MM,
+                                COMPETITION_POST_ACTION_FORWARD_MM,
                                 COMPETITION_TARGET_TRAVEL);
             return;
         }
@@ -1232,9 +1236,10 @@ static void update_manipulator_state(bool source)
                                  COMPETITION_FINISHED);
                 return;
             }
-            /* 三趟：回零后继续向前盲走 station_ignore_mm，途中忽略横线，
-               之后直接循迹回源站。不要原路倒退，否则会再次触发摆放/站点。 */
-            start_blind_move_xy(0.0f, (float)s_config.station_ignore_mm,
+            /* 摆放同理：回零后视野下（底盘左）-70mm → 视野左（底盘前）+70mm，
+               再循迹回源站。不要原路倒退，否则会再次触发摆放/站点。 */
+            start_blind_move_xy(-COMPETITION_POST_ACTION_LEFT_MM,
+                                COMPETITION_POST_ACTION_FORWARD_MM,
                                 COMPETITION_SOURCE_TRAVEL);
             return;
         }
