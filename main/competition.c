@@ -58,6 +58,8 @@
 #define VISION_ALIGN_DEFAULT_SPS VISION_ALIGN_MIN_SPS
 /* 升降速度最低可调到 100 步/秒，6000 步单程就要 60s；给整个取放动作留足余量。 */
 #define COMPETITION_ACTION_TIMEOUT_MS 180000
+/* 第三趟放完后倒退回车发区：3 个物料间距 + 70mm */
+#define COMPETITION_RETURN_EXTRA_MM 70.0f
 #define COMPETITION_BRAKE_TIMEOUT_MS 1800
 #define COMPETITION_BRAKE_MARGIN_MS 800
 #define COMPETITION_SENSOR_TIMEOUT_MS 500
@@ -1224,7 +1226,11 @@ static void update_manipulator_state(bool source)
         s_placed_count++;
         if (s_lap_mode) {
             if (s_placed_count >= COMPETITION_LAPS) {
-                finish_locked();
+                /* 第三趟放完：连续倒退 3 个物料间距 + 70mm 回发车区，再结束 */
+                float back_mm = 3.0f * fabsf((float)s_config.source_step_mm) +
+                                COMPETITION_RETURN_EXTRA_MM;
+                start_blind_move((int32_t)lroundf(-back_mm),
+                                 COMPETITION_FINISHED);
                 return;
             }
             /* 三趟：按里程计净位移退回横线，再直行忽略本区域后续横线 */
@@ -1396,6 +1402,10 @@ static void competition_update(void)
             break;
         case COMPETITION_DEBUG_PAUSE:
             update_debug_pause();
+            break;
+        case COMPETITION_FINISHED:
+            /* 第三趟倒退回发车区后进入这里：停车、收尾 */
+            finish_locked();
             break;
         default:
             break;

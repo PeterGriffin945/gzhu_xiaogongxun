@@ -667,7 +667,8 @@ letter-spacing:0;text-transform:none}
         在此基础上，第 n 趟再往前加 <b>(n-1)×sstep</b>（sstep 在“高级参数”里填，正=前进；
         本按钮也会一并保存 sstep）。<br>
         靶区 = <b>tenter + (n-1)×tstep</b> mm（正=前进）。<br>
-        取/放完成后按对应距离原路退回横线，再继续循迹。
+        取/放完成后按对应距离原路退回横线，再继续循迹。<br>
+        第三趟放完：位置模式连续<b>倒退 3×sstep + 70mm</b> 回发车区，然后结束。
       </div>
     </div>
 
