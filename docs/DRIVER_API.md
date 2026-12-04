@@ -812,7 +812,7 @@ const char *competition_error_name(competition_error_t error);
 | `vision_x_sign` | ±1 | 1 | 只能为 +1 或 -1 |
 | `vision_y_sign` | ±1 | 1 | 只能为 +1 或 -1 |
 | `align_nudge_mm` | mm | 3.0 | 1.0 … 50.0；保留字段，速度对位不再使用 |
-| `align_speed_sps` | 微步/秒 | 3200 | 800 … 16000；对位最大轮速，换算成 `vx/vy` 上限 |
+| `align_speed_sps` | 微步/秒 | 900 | 800 … 16000；对位最大轮速，固件硬限 900（旧值 3200 也按 900 执行） |
 | `tray_vision_speed` | ° | 86 | 60 … 89；反转自动 `180-该值`，全盘统一使用 |
 | `tray_vision_ms60` | ms | 900 | 100 … 5000；转 60° 时间，一格 120° = 2× |
 | `tray_vision_step_ms` | ms | 150 | 20 … 2000；单次视觉修正脉冲 |
@@ -977,6 +977,7 @@ LU9685 离线时 `/api/servo` 返回 400；自动比赛运行中，手动执行�
 | `/api/competition/cmd` | `cmd=start\|pick_once\|abort\|resume\|skip\|execute\|z_zero\|z_set_min\|z_set_max\|z_reset\|confirm\|gripper_open\|gripper_close\|gripper_zero\|gripper_reset\|tray_angles\|reticle\|debug\|vision\|odom_reset`（也接受 `action=` 别名）；`debug` 需 `on=0\|1`；`tray_angles` 可带 `tray0/tray1/tray2`；`reticle` 可带 `x/y/size/save` | `pick_once` 假设车已在物料前，自动 0°→识别→对位→抓取一个后结束；`z_set_min/max` 记录当前 Z 为上下限，动作 Z 超出时自动夹紧；`z_reset`/`gripper_reset` 恢复默认标定；`tray_angles` 保存固定物料盘槽位角度；`reticle` 实时设置 K230 准星（`save=0` 只改内存，默认写 Flash） |
 | `/api/competition/config` | 见 4.12.1 的字段名；`confirm=1` 同时确认 | 保存/确认标定（自动写 Flash） |
 | `/api/competition/teach` | `step=bstow\|bpick\|btray\|bplace\|tray0\|tray1\|tray2\|gopen\|gclose\|gzmin\|ztrans\|zpick\|ztray\|zplace`；可选 `mode=delta&ddeg=±角度` 或 `mode=delta&dsteps=±微步` | 记录当前底座/夹爪角度或 Z 位置并写 Flash；`delta` 模式在当前值上加减（正=上升/角度增大）。缓动中的舵机或运动中的升降会被拒绝 |
+| `/api/k230` | 无参数读取翻转状态；带 `hm=0\|1&vm=0\|1` 修改 | 只控制 K230 左右/上下翻转；ESP 发送 `FLIP`，K230 回传 `FLIP_STATE`；状态存独立 NVS |
 | `/favicon.ico` | — | 204 |
 
 说明：
@@ -1189,6 +1190,9 @@ A5 5A | ver(0x01) | type | seq | len | payload[len] | CRC8
 | `0x02` | HEARTBEAT | 双向 | 空；**500ms** |
 | `0x03` | ACK | K230 → ESP32 | `command_seq, current_mode`（2 字节） |
 | `0x04` | TARGET | ESP32 → K230 | 6 字节：x/y/region 各 uint16 小端 |
+| `0x05` | CONFIG | ESP32 → K230 | 旧阈值配置帧；K230 已忽略，阈值/ROI 固定在脚本顶部 |
+| `0x06` | FLIP | ESP32 → K230 | 1 字节：bit0 左右翻转，bit1 上下翻转 |
+| `0x07` | FLIP_STATE | K230 → ESP32 | 1 字节：当前翻转位，ESP 存入 `link.flip_flags` |
 | `0x10` | DETECTION | K230 → ESP32 | 11 字节，见下；**80ms（12.5Hz）** |
 
 TARGET 用于网页实时调整 K230 准星：`x,y` 是画面坐标，`region` 是方框半宽。

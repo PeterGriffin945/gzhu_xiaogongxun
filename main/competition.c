@@ -23,6 +23,16 @@
 #define COMPETITION_IDENTIFY_TIMEOUT_MS 12000
 /* 到站预备：底座 90°→0° 约 3s，再加缓动/稳定时间；10s 足够发现卡死。 */
 #define COMPETITION_PREP_TIMEOUT_MS 10000
+
+/* K230 摄像头在车体上旋转 90° 安装（实测）：
+   图像 X（左右）→ 底盘前后，图像 Y（上下）→ 底盘左右。
+   dx < 0（画面左）→ Vy > 0（前进）；dy < 0（画面上）→ Vx > 0（右移）。
+   宏保留现场微调能力；负反馈使准星追向物料。 */
+#define VISION_SIGN_VY (-1.0f)
+#define VISION_SIGN_VX (-1.0f)
+#define VISION_NEAR_PX 50          /* 接近准星的像素范围 */
+#define VISION_NEAR_MAX_SPS 600.0f /* 近距离最大轮速，抑制麦轮惯性超调 */
+#define VISION_FAR_MAX_SPS 900.0f  /* 远距离最大轮速（视觉对位硬限） */
 /* 升降速度最低可调到 100 步/秒，6000 步单程就要 60s；给整个取放动作留足余量。 */
 #define COMPETITION_ACTION_TIMEOUT_MS 180000
 #define COMPETITION_BRAKE_TIMEOUT_MS 1800
@@ -129,7 +139,7 @@ static void default_config(competition_config_t *config)
         .vision_x_sign = 1,
         .vision_y_sign = 1,
         .align_nudge_mm = 25.0f,   /* 单次对位最大位移 mm */
-        .align_speed_sps = 200.0f * WHEEL_MICROSTEP,
+        .align_speed_sps = 900.0f,   /* 视觉对位速度上限：900 微步/秒 */
         .tray_speed_angle = 75,      /* 普通定时分度：越接近 90 越慢 */
         .tray_index_ms = 2200,       /* 3 槽，每格 120°；按实车再标定 */
         .tray_soft_ms = 300,         /* 柔启动/柔停止，降低起步/停止冲击 */
@@ -682,34 +692,37 @@ static void update_alignment(bool source)
         return;
     }
 
-    /* 与手动遥控一致：直接给底盘 vx/vy，视觉每帧更新，误差越小速度越低。
-       align_speed_sps 是轮子微步/秒，换算成 m/s 作为上限。 */
-    float vmax = mecanum_steps_to_mps((int32_t)s_config.align_speed_sps);
+    /* 与手动遥控一致：直接给底盘 vx/vy，视觉每帧更新。
+       摄像头旋转 90° 安装：图像 X 误差 -> 前后 Vy；图像 Y 误差 -> 左右 Vx。
+       宏与网页 xsign/ysign 都保留，便于现场反极性。 */
+    float align_sps = s_config.align_speed_sps;
+    if (align_sps > VISION_FAR_MAX_SPS) {
+        align_sps = VISION_FAR_MAX_SPS;
+    }
+
+    /* 接近准星时降增益并限制速度，抑制麦轮惯性超调/来回拉锯 */
+    bool near = (abs(error_x) < VISION_NEAR_PX) ||
+                (abs(error_y) < VISION_NEAR_PX);
+    float cap_sps = near ? VISION_NEAR_MAX_SPS : VISION_FAR_MAX_SPS;
+    if (cap_sps > align_sps) {
+        cap_sps = align_sps;
+    }
+    float vmax = mecanum_steps_to_mps((int32_t)cap_sps);
     if (vmax < 0.03f) {
         vmax = 0.03f;
     } else if (vmax > 0.25f) {
         vmax = 0.25f;
     }
-    const float kp = 2.0f;     /* 1/s：30mm 误差约 60mm/s */
-    const float vmin = 0.02f;  /* 防止小误差时完全不动 */
-    float vx = ((float)error_x * VISION_MM_PER_PX *
-                (float)s_config.vision_x_sign * kp) / 1000.0f;
-    float vy = ((float)error_y * VISION_MM_PER_PX *
-                (float)s_config.vision_y_sign * kp) / 1000.0f;
+    const float kp = near ? 1.0f : 2.0f;   /* 1/s：近距离减半 */
+    const float vmin = 0.02f;              /* 防止小误差时完全不动 */
 
+    float vy = VISION_SIGN_VY * (float)s_config.vision_x_sign *
+               (float)error_x * VISION_MM_PER_PX * kp / 1000.0f;
+    float vx = VISION_SIGN_VX * (float)s_config.vision_y_sign *
+               (float)error_y * VISION_MM_PER_PX * kp / 1000.0f;
+
+    /* dx 驱动前后 Vy；dy 驱动左右 Vx */
     if (abs(error_x) <= tolerance) {
-        vx = 0.0f;
-    } else {
-        if (vx > vmax) {
-            vx = vmax;
-        } else if (vx < -vmax) {
-            vx = -vmax;
-        }
-        if (fabsf(vx) < vmin) {
-            vx = copysignf(vmin, vx);
-        }
-    }
-    if (abs(error_y) <= tolerance) {
         vy = 0.0f;
     } else {
         if (vy > vmax) {
@@ -719,6 +732,18 @@ static void update_alignment(bool source)
         }
         if (fabsf(vy) < vmin) {
             vy = copysignf(vmin, vy);
+        }
+    }
+    if (abs(error_y) <= tolerance) {
+        vx = 0.0f;
+    } else {
+        if (vx > vmax) {
+            vx = vmax;
+        } else if (vx < -vmax) {
+            vx = -vmax;
+        }
+        if (fabsf(vx) < vmin) {
+            vx = copysignf(vmin, vx);
         }
     }
     chassis_set_velocity(vx, vy, 0.0f);
@@ -914,6 +939,12 @@ esp_err_t competition_start(void)
         result = ESP_ERR_INVALID_STATE;
     } else if (!s_config_confirmed || !s_z_zero_valid) {
         result = ESP_ERR_INVALID_STATE;
+    } else if (s_config.manipulator.z_ground_pick >=
+                   s_config.manipulator.z_transport ||
+               s_config.manipulator.z_tray >=
+                   s_config.manipulator.z_transport) {
+        /* 工位下/工位中没有低于工位上：抓取或放料不会下降 */
+        result = ESP_ERR_INVALID_STATE;
     } else if (!lu9685_available() || !lu9685_pulse_ready()) {
         /* 不要求 K230 在线：当前半自动流程由人工对位，视觉板可完全断开 */
         result = ESP_ERR_INVALID_STATE;
@@ -963,6 +994,12 @@ esp_err_t competition_pick_once(void)
     if (s_running) {
         result = ESP_ERR_INVALID_STATE;
     } else if (!s_config_confirmed || !s_z_zero_valid) {
+        result = ESP_ERR_INVALID_STATE;
+    } else if (s_config.manipulator.z_ground_pick >=
+                   s_config.manipulator.z_transport ||
+               s_config.manipulator.z_tray >=
+                   s_config.manipulator.z_transport) {
+        /* 工位下/工位中没有低于工位上：抓取或放料不会下降，直接拒绝 */
         result = ESP_ERR_INVALID_STATE;
     } else if (!k230_link_online()) {
         /* 一键抓取依赖 K230 视觉；离线时直接报错，不白等识别超时 */

@@ -141,6 +141,9 @@ CRC8 参数：多项式 **0x07**、初值 0、无反射、xorout 0；覆盖 **�
 | `0x02` | HEARTBEAT | 双向 | 空，**500ms** 周期 |
 | `0x03` | ACK | K230 → ESP32 | `command_seq, current_mode` |
 | `0x04` | TARGET | ESP32 → K230 | 6 字节：`x_lo,x_hi, y_lo,y_hi, region_lo,region_hi`（uint16 小端） |
+| `0x05` | CONFIG | ESP32 → K230 | 旧阈值配置帧，K230 已忽略 |
+| `0x06` | FLIP | ESP32 → K230 | 1 字节：bit0 左右翻转，bit1 上下翻转 |
+| `0x07` | FLIP_STATE | K230 → ESP32 | 1 字节：当前翻转状态 |
 | `0x10` | DETECTION | K230 → ESP32 | 11 字节，见下 |
 
 TARGET 由网页 `mcx/mcy/tol` 下发：K230 把准星画在 `(x,y)`，方框半宽为 `region`；
@@ -480,6 +483,11 @@ idf.py -p COM18 flash monitor
     回车或点“确认执行”。到位后点“确定保存”写入该项（立即写 Flash）。
     视觉区可调 K230 准星 X/Y 与区域半宽；点 **“进入准星调节模式”** 后，
     **A/D 左右、W/S 上下、Q/E 大小、Esc 退出**，K230 屏幕实时显示移动和缩放。
+  - **K230 翻转（网页）**：视觉区只有“左右翻转 / 上下翻转”按钮；K230 收到后
+    回传实际状态，网页和 K230 屏幕都会显示。阈值/ROI/过滤固定在
+    `servo_align.py` 顶部，ESP 不再下发，也不会覆盖本地参数。
+    视觉对位硬限 **900 微步/秒**；工位下/工位中必须低于工位上，
+    否则一键抓取/启动会拒绝并提示重新标定。
   - **参数汇总**：把已保存的工位上/下/中、底座角、物料盘角、夹爪角、底盘距离、
     视觉/高级参数、当前位姿和位姿记录列成可复制的文本。
   - **手动调试 / 位姿记录**：底座/夹爪角度和 Z 点动集中在一个卡片；
@@ -541,6 +549,7 @@ idf.py -p COM18 flash monitor
 | `/api/competition/cmd` | `cmd=start\|pick_once\|abort\|resume\|skip\|execute\|z_zero\|z_set_min\|z_set_max\|z_reset\|confirm\|gripper_open\|gripper_close\|gripper_zero\|gripper_reset\|tray_angles\|reticle`（也接受 `action=` 别名）；`tray_angles` 可带 `tray0/tray1/tray2`；`reticle` 可带 `x/y/size/save` | `pick_once` 假设车已在物料前，自动 0°→识别→对位→抓取一个后结束；`z_set_min/max` 把当前 Z 记为上下限（动作 Z 超出会自动夹紧）；`z_reset`/`gripper_reset` 恢复默认标定；`tray_angles` 保存固定物料盘槽位角度；`reticle` 实时设置 K230 准星（`save=0` 只改内存，适合 A/D 连续微调；默认写 Flash） |
 | `/api/competition/config` | `ztrans zpick ztray zplace zmin zmax bstow bpick bplace gopen gclose gzmin tray0 tray1 tray2 bms gms lsps mcx mcy rcx rcy tol minconf maxiter xsign ysign nudge asps senter sstep sexit tenter tstep sblack sconfirm sclear srearm sinterval`，可选 `confirm=1` | 保存标定并可选确认（自动写 Flash） |
 | `/api/competition/teach` | `step=bstow\|bpick\|btray\|bplace\|tray0\|tray1\|tray2\|gopen\|gclose\|gzmin\|ztrans\|zpick\|ztray\|zplace`；可选 `mode=delta&ddeg=±角度` 或 `mode=delta&dsteps=±微步` | 把当前底座/夹爪角度或升降位置记录到该步骤并写 Flash；网页标定使用默认的绝对模式 |
+| `/api/k230` | 无参数读取翻转状态；带 `hm=0\|1&vm=0\|1` 修改并保存 | 只控制 K230 左右/上下翻转；独立 NVS，发送 `FLIP` 后由 K230 回传 `FLIP_STATE`。阈值/ROI 固定在 K230 脚本顶部 |
 
 示例：
 
@@ -576,9 +585,11 @@ curl "http://192.168.1.23/api/stop"
 6. **工位横线检测**：先用网页观察 8 路黑白判定，确认整条横线能让至少
    `sblack` 路（默认 6）同时变黑，且左右半区都有黑探头；再调 `sconfirm`、
    `srearm`、`sinterval`，避免普通弯道误触发。
-7. **视觉对位**：先让 K230 屏幕显示稳定颜色与坐标，再调准星 X/Y/区域；
-   对位用与手动遥控相同的 `vx/vy` 速度控制，`align_speed_sps` 决定最大轮速，
-   `xsign/ysign` 用于修正装车方向。
+7. **视觉对位**：K230 摄像头在车体上旋转 90° 安装——图像 X（左右）→ 底盘前后，
+   图像 Y（上下）→ 底盘左右；`dx<0` 前进、`dy<0` 右移（负反馈）。
+   对位用与手动遥控相同的 `vx/vy` 速度控制：远距硬限 **900 微步/秒**，
+   接近准星（|dx| 或 |dy| < 50px）时增益减半、限速 **600 微步/秒**，抑制麦轮超调；
+   `xsign/ysign` 仍可用于反极性。
 8. **比赛前**：确认 K230 `DEBUG_UART_LOG=False`、两路 EN 打开、所有执行器静止、
    Z 与盘位零点有效、标定已确认；启动后不要再用手机发手动指令。
 9. **发热**：不运动时关闭两路 EN，DRV8825 会释放力矩。

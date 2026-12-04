@@ -17,6 +17,7 @@
 
 #include "app_config.h"
 #include "chassis.h"
+#include "k230_link.h"
 #include "line_follow.h"
 #include "lu9685.h"
 #include "stepper.h"
@@ -24,8 +25,14 @@
 #define SETTINGS_NAMESPACE "tuning"
 #define SETTINGS_KEY       "blob"
 #define SETTINGS_COMP_KEY  "comp"
+#define SETTINGS_K230VIS_KEY "k230vis"
+#define SETTINGS_K230FLIP_KEY "k2flip"
 #define SETTINGS_MAGIC     0x54554E45U   /* 'TUNE' */
 #define COMP_SETTINGS_MAGIC 0x434F4D50U  /* 'COMP' */
+#define K230VIS_MAGIC      0x4B325643U   /* 'K2VC' */
+#define K230VIS_VERSION    1
+#define K230FLIP_MAGIC     0x4B32464CU   /* 'K2FL' */
+#define K230FLIP_VERSION   1
 /* v14：取消 CH4 物料盘舵机，改为固定盘 + 3 个底座槽位角。 */
 #define COMP_SETTINGS_VERSION 14
 /* v2：速度/加速度单位从整步改为 1/16 微步，旧值必须丢弃后按新默认重来 */
@@ -62,6 +69,20 @@ typedef struct {
     uint8_t reserved[3];
     competition_config_t config;
 } competition_blob_t;
+
+typedef struct {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t size;
+    k230_vision_config_t config;
+} k230_vision_blob_t;
+
+typedef struct {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t size;
+    uint8_t flags;
+} k230_flip_blob_t;
 
 static SemaphoreHandle_t s_mutex;
 static portMUX_TYPE s_state_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -239,6 +260,12 @@ esp_err_t settings_init(void)
         ESP_LOGI(TAG, "no saved tuning, using defaults (%s)", esp_err_to_name(err));
     }
 
+    /* K230 翻转状态独立加载；阈值/ROI 固定在 K230 脚本顶部，不再下发。 */
+    uint8_t flip_flags = 0;
+    if (settings_load_k230_flip(&flip_flags) == ESP_OK) {
+        k230_link_set_flip((flip_flags & 0x01) != 0, (flip_flags & 0x02) != 0);
+    }
+
     BaseType_t ret = xTaskCreatePinnedToCore(settings_task, "settings", 4096,
                                              NULL, 2, NULL, 0);
     return (ret == pdPASS) ? ESP_OK : ESP_ERR_NO_MEM;
@@ -316,5 +343,113 @@ esp_err_t settings_load_competition(competition_config_t *config, bool *confirme
              (unsigned)config->manipulator.base_pick,
              (unsigned)config->manipulator.gripper_open,
              (unsigned)config->manipulator.gripper_closed);
+    return ESP_OK;
+}
+
+esp_err_t settings_save_k230_vision(const k230_vision_config_t *cfg)
+{
+    if (cfg == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    k230_vision_blob_t blob;
+    memset(&blob, 0, sizeof(blob));
+    blob.magic = K230VIS_MAGIC;
+    blob.version = K230VIS_VERSION;
+    blob.size = (uint16_t)sizeof(blob);
+    blob.config = *cfg;
+
+    nvs_handle_t handle = 0;
+    esp_err_t err = nvs_open(SETTINGS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err == ESP_OK) {
+        err = nvs_set_blob(handle, SETTINGS_K230VIS_KEY, &blob, sizeof(blob));
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    if (handle != 0) {
+        nvs_close(handle);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "save k230 vision failed: %s", esp_err_to_name(err));
+    }
+    return err;
+}
+
+esp_err_t settings_load_k230_vision(k230_vision_config_t *cfg)
+{
+    if (cfg == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    nvs_handle_t handle = 0;
+    esp_err_t err = nvs_open(SETTINGS_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+    k230_vision_blob_t blob;
+    size_t length = sizeof(blob);
+    err = nvs_get_blob(handle, SETTINGS_K230VIS_KEY, &blob, &length);
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (length != sizeof(blob) || blob.magic != K230VIS_MAGIC ||
+        blob.version != K230VIS_VERSION) {
+        ESP_LOGW(TAG, "k230 vision blob ignored (len=%u ver=%u)",
+                 (unsigned)length, (unsigned)blob.version);
+        return ESP_ERR_INVALID_STATE;
+    }
+    *cfg = blob.config;
+    ESP_LOGI(TAG, "loaded k230 vision: roi=(%u,%u,%u,%u) min_px=%u",
+             (unsigned)cfg->material_roi[0], (unsigned)cfg->material_roi[1],
+             (unsigned)cfg->material_roi[2], (unsigned)cfg->material_roi[3],
+             (unsigned)cfg->material_min_pixels);
+    return ESP_OK;
+}
+
+esp_err_t settings_save_k230_flip(uint8_t flags)
+{
+    k230_flip_blob_t blob;
+    memset(&blob, 0, sizeof(blob));
+    blob.magic = K230FLIP_MAGIC;
+    blob.version = K230FLIP_VERSION;
+    blob.size = (uint16_t)sizeof(blob);
+    blob.flags = flags & 0x03;
+
+    nvs_handle_t handle = 0;
+    esp_err_t err = nvs_open(SETTINGS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err == ESP_OK) {
+        err = nvs_set_blob(handle, SETTINGS_K230FLIP_KEY, &blob, sizeof(blob));
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    if (handle != 0) {
+        nvs_close(handle);
+    }
+    return err;
+}
+
+esp_err_t settings_load_k230_flip(uint8_t *flags)
+{
+    if (flags == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    nvs_handle_t handle = 0;
+    esp_err_t err = nvs_open(SETTINGS_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+    k230_flip_blob_t blob;
+    size_t length = sizeof(blob);
+    err = nvs_get_blob(handle, SETTINGS_K230FLIP_KEY, &blob, &length);
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (length != sizeof(blob) || blob.magic != K230FLIP_MAGIC ||
+        blob.version != K230FLIP_VERSION) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    *flags = blob.flags & 0x03;
     return ESP_OK;
 }

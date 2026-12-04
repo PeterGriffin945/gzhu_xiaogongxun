@@ -540,9 +540,9 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
         <label class="field">准星上下 Y<input type="number" data-cfg="mcy"></label>
         <label class="field">准星区域/容差 px（半宽）<input type="number" data-cfg="tol"></label>
         <label class="field">最低置信度<input type="number" data-cfg="minconf"></label>
-        <label class="field">X 修正方向 ±1<input type="number" data-cfg="xsign"></label>
-        <label class="field">Y 修正方向 ±1<input type="number" data-cfg="ysign"></label>
-        <label class="field">对位最大轮速 步/秒<input type="number" data-cfg="asps"></label>
+        <label class="field">图像 X → 前后 ±1<input type="number" data-cfg="xsign"></label>
+        <label class="field">图像 Y → 左右 ±1<input type="number" data-cfg="ysign"></label>
+        <label class="field">对位最大轮速 步/秒（硬限 900）<input type="number" data-cfg="asps"></label>
       </div>
       <div class="btnrow" style="margin-top:6px">
         <button id="reticleApply" class="primary" style="flex:1 1 100%">🎯 应用准星（实时，不确认标定）</button>
@@ -558,6 +558,16 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
         K230 显示 ALIGNED，ESP 才允许夹取。点“进入准星调节模式”后，
         K230 屏幕会实时显示准星移动和缩放。
       </div>
+      <div class="btnrow" style="margin-top:6px">
+        <button id="k230HFlip" class="ghost">⇋ 左右翻转</button>
+        <button id="k230VFlip" class="ghost">⇅ 上下翻转</button>
+      </div>
+      <div class="statusline" id="k230FlipState" style="color:var(--dim)">
+        K230 翻转：左右 -- · 上下 --
+      </div>
+      <div class="statusline" id="k230Msg" style="color:var(--acc)"></div>
+      <div class="hint">K230 的阈值/ROI/过滤固定在 <code>servo_align.py</code> 顶部；
+        网页只控制左右/上下翻转，K230 收到后会回传实际状态。</div>
     </div>
 
     <div class="cgroup">
@@ -1005,6 +1015,13 @@ $("applyCalib").onclick = async () => {
   await pollComp();
 };
 $("compStart").onclick = () => {
+  const c = (S.comp && S.comp.cfg) || {};
+  if (c.zpick !== undefined && c.ztrans !== undefined &&
+      (c.zpick >= c.ztrans || c.ztray >= c.ztrans)) {
+    $("compMsg").textContent =
+      "工位下/工位中没有低于工位上（zpick/ztray >= ztrans），请重新标定";
+    return;
+  }
   if (window.confirm("已确认机械周围安全、全部初始化与标定完成？")) {
     compCommand("/api/competition/cmd?cmd=start", "比赛流程已启动");
   }
@@ -1018,6 +1035,12 @@ $("pickOnce").onclick = () => {
   }
   if (!S.comp || !S.comp.cfgok || !S.comp.zok) {
     $("compMsg").textContent = "请先完成标定确认和 Z 零点（可用“一键应用标定”）";
+    return;
+  }
+  if (S.comp.cfg.zpick >= S.comp.cfg.ztrans ||
+      S.comp.cfg.ztray >= S.comp.cfg.ztrans) {
+    $("compMsg").textContent =
+      "工位下/工位中没有低于工位上（zpick/ztray >= ztrans），请重新标定后再抓取";
     return;
   }
   if (!S.comp.link || !S.comp.link.online) {
@@ -1246,6 +1269,24 @@ document.addEventListener("keydown", ev => {
   ev.preventDefault();
   nudgeReticle(dx, dy, ds);
 });
+
+/* ---- K230 左右/上下翻转（网页控制，K230 回传实际状态） ---- */
+async function sendFlip(hm, vm) {
+  const j = await api(`/api/k230?hm=${hm}&vm=${vm}`);
+  $("k230Msg").textContent = j.ok
+    ? `已下发：左右 ${hm ? "开" : "关"} / 上下 ${vm ? "开" : "关"}` +
+      (j.online ? "（K230 在线）" : "（K230 离线，待上线后生效）")
+    : (j.msg || "翻转失败");
+  await pollComp();
+}
+$("k230HFlip").onclick = () => {
+  const f = (S.comp && S.comp.flip) || { hm: 0, vm: 0 };
+  sendFlip(f.hm ? 0 : 1, f.vm ? 1 : 0);
+};
+$("k230VFlip").onclick = () => {
+  const f = (S.comp && S.comp.flip) || { hm: 0, vm: 0 };
+  sendFlip(f.hm ? 1 : 0, f.vm ? 0 : 1);
+};
 
 /* ---- 标定流程：填目标 → 确认执行 → 确定保存 ---- */
 const PKIND = { gopen: "grip", gclose: "grip", bstow: "base", bpick: "base",
@@ -1632,10 +1673,10 @@ function renderComp(j) {
     } else {
       const parts = [];
       if (Math.abs(aim.dx) > aim.tol) {
-        parts.push(`${aim.mmx >= 0 ? "向右" : "向左"} ${(Math.abs(aim.mmx) / 10).toFixed(1)} cm`);
+        parts.push(`${aim.mmx >= 0 ? "向后" : "向前"} ${(Math.abs(aim.mmx) / 10).toFixed(1)} cm`);
       }
       if (Math.abs(aim.dy) > aim.tol) {
-        parts.push(`${aim.mmy >= 0 ? "向前" : "向后"} ${(Math.abs(aim.mmy) / 10).toFixed(1)} cm`);
+        parts.push(`${aim.mmy >= 0 ? "向左" : "向右"} ${(Math.abs(aim.mmy) / 10).toFixed(1)} cm`);
       }
       aimText = `物料：${cname} · 需${parts.join("、")} · 偏差 ${aim.dx},${aim.dy} px`;
       aimColor = "var(--warn)";
@@ -1702,6 +1743,9 @@ function renderComp(j) {
     `夹爪 ${srv[2] !== undefined ? Math.round(srv[2]) : "--"}° · Z ${j.zpos} 步`;
   if (srv[0] !== undefined) $("manBase").placeholder = `${Math.round(srv[0])}°`;
   if (srv[2] !== undefined) $("manGrip").placeholder = `${Math.round(srv[2])}°`;
+  const fl = j.flip || { hm: 0, vm: 0 };
+  $("k230FlipState").textContent =
+    `K230 翻转：左右 ${fl.hm ? "开" : "关"} · 上下 ${fl.vm ? "开" : "关"}`;
 
   renderParams(j);
 }

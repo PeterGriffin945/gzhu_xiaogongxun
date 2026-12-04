@@ -504,6 +504,7 @@ static esp_err_t competition_status_handler(httpd_req_t *req)
         "\"color\":%d,\"required\":%d,\"zpos\":%" PRId32 ",\"state_ms\":%" PRId64 ",\"run_ms\":%" PRId64 ","
         "\"tray\":{\"zero\":%d,\"slot\":%d,\"target\":%d,\"motion\":%d,\"speed\":%d,\"ms\":%" PRIu32 ",\"colors\":[%d,%d,%d]},"
         "\"link\":{\"online\":%d,\"mode\":%d,\"ack\":%d,\"frames\":%" PRIu32 "},"
+        "\"flip\":{\"hm\":%d,\"vm\":%d},"
         "\"vision\":{\"mode\":%d,\"color\":%d,\"detected\":%d,\"stable\":%d,\"inside\":%d,\"cx\":%d,\"cy\":%d,\"area\":%d,\"conf\":%d,\"age\":%" PRId64 "},"
         "\"aim\":{\"dx\":%d,\"dy\":%d,\"mmx\":%.1f,\"mmy\":%.1f,\"dist\":%.1f,\"aligned\":%d,\"tol\":%d},"
         "\"cfg\":{\"ztrans\":%" PRId32 ",\"zpick\":%" PRId32 ",\"ztray\":%" PRId32 ",\"zplace\":%" PRId32 ",\"zmin\":%" PRId32 ",\"zmax\":%" PRId32 ","
@@ -529,6 +530,8 @@ static esp_err_t competition_status_handler(httpd_req_t *req)
         st.tray.colors[0], st.tray.colors[1], st.tray.colors[2],
         k230_link_online() ? 1 : 0,
         st.link.requested_mode, st.link.ack_mode, st.link.valid_frames,
+        (st.link.flip_flags & 0x01) ? 1 : 0,
+        (st.link.flip_flags & 0x02) ? 1 : 0,
         st.vision.mode, st.vision.color, st.vision.detected ? 1 : 0, st.vision.stable ? 1 : 0,
         st.vision.inside ? 1 : 0,
         st.vision.cx, st.vision.cy, st.vision.area, st.vision.confidence,
@@ -1040,6 +1043,44 @@ static esp_err_t competition_teach_handler(httpd_req_t *req)
     return httpd_resp_send(req, buf, n);
 }
 
+/* ---------------- K230 翻转控制（网页只调左右/上下） ---------------- */
+static esp_err_t k230_config_handler(httpd_req_t *req)
+{
+    k230_link_status_t st;
+    k230_link_get_status(&st);
+    int hm = (st.flip_flags & 0x01) ? 1 : 0;
+    int vm = (st.flip_flags & 0x02) ? 1 : 0;
+
+    int v;
+    bool hm_set = false;
+    bool vm_set = false;
+    if (query_int(req, "hm", &v)) {
+        hm = v ? 1 : 0;
+        hm_set = true;
+    }
+    if (query_int(req, "vm", &v)) {
+        vm = v ? 1 : 0;
+        vm_set = true;
+    }
+
+    if (hm_set || vm_set) {
+        if (!manual_allowed_or_debug(req)) {
+            return ESP_OK;
+        }
+        k230_link_set_flip(hm != 0, vm != 0);
+        settings_save_k230_flip((uint8_t)((hm ? 1 : 0) | (vm ? 2 : 0)));
+    }
+
+    char buf[128];
+    int n = snprintf(buf, sizeof(buf),
+                     "{\"ok\":1,\"hm\":%d,\"vm\":%d,\"online\":%d}",
+                     hm, vm, k230_link_online() ? 1 : 0);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_send(req, buf, n);
+    return ESP_OK;
+}
+
 esp_err_t web_server_start(void)
 {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
@@ -1080,6 +1121,7 @@ esp_err_t web_server_start(void)
         { .uri = "/api/competition/cmd", .method = HTTP_GET, .handler = competition_command_handler },
         { .uri = "/api/competition/config", .method = HTTP_GET, .handler = competition_config_handler },
         { .uri = "/api/competition/teach", .method = HTTP_GET, .handler = competition_teach_handler },
+        { .uri = "/api/k230", .method = HTTP_GET, .handler = k230_config_handler },
         { .uri = "/settings", .method = HTTP_GET, .handler = settings_handler },
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); ++i) {

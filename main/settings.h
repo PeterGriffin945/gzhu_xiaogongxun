@@ -36,6 +36,14 @@ bool settings_last_save_ok(void);
 esp_err_t settings_save_competition(const competition_config_t *config, bool confirmed);
 esp_err_t settings_load_competition(competition_config_t *config, bool *confirmed);
 
+/** K230 视觉阈值/ROI/过滤的独立 NVS blob（保留兼容，不再由网页修改）。 */
+esp_err_t settings_save_k230_vision(const k230_vision_config_t *cfg);
+esp_err_t settings_load_k230_vision(k230_vision_config_t *cfg);
+
+/** K230 左右/上下翻转状态（bit0 左右，bit1 上下）。 */
+esp_err_t settings_save_k230_flip(uint8_t flags);
+esp_err_t settings_load_k230_flip(uint8_t *flags);
+
 #ifdef __cplusplus
 }
 #endif
