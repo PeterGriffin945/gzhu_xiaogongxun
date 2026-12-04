@@ -64,6 +64,8 @@
    视野下 = 底盘左（dx=-70），视野左 = 底盘前（dy=+70）。 */
 #define COMPETITION_POST_ACTION_LEFT_MM     70.0f
 #define COMPETITION_POST_ACTION_FORWARD_MM  70.0f
+/* 70/70 脱离后进入循迹：先不管横线（尤其全黑），直接走 2 秒 */
+#define COMPETITION_POST_RETURN_IGNORE_MS   2000
 #define COMPETITION_BRAKE_TIMEOUT_MS 1800
 #define COMPETITION_BRAKE_MARGIN_MS 800
 #define COMPETITION_SENSOR_TIMEOUT_MS 500
@@ -162,6 +164,7 @@ static competition_state_t s_ignore_next_state = COMPETITION_SOURCE_TRAVEL;
    station_ignore_mm 抑制站点检测，避免被本区域第 2/3 条横线再次拦停。 */
 static bool s_post_action_return;
 static bool s_station_ignore_active;
+static int64_t s_station_ignore_until_ms;
 
 /* 半自动调试抓取：无锁标志供 Web 手动命令查询，暂停计时不计入 6 分钟总时限 */
 static volatile bool s_debug_mode = (COMPETITION_AUTO_MODE == 0);
@@ -384,6 +387,7 @@ static void abort_locked(competition_error_t error)
     s_z_zero_valid = false;
     s_post_action_return = false;
     s_station_ignore_active = false;
+    s_station_ignore_until_ms = 0;
     manipulator_abort();
     chassis_stop();
     chassis_set_line_station_enabled(true);
@@ -410,6 +414,7 @@ static void finish_locked(void)
     s_pause_kind = DEBUG_STATION_NONE;
     s_post_action_return = false;
     s_station_ignore_active = false;
+    s_station_ignore_until_ms = 0;
     chassis_stop();
     chassis_set_line_station_enabled(true);
     lu9685_pulse_stop_all();
@@ -524,12 +529,14 @@ static bool enter_state(void)
             /* 比赛由自己的站点状态机停车，关闭纯循迹的自动停车，
                避免它在回零后的横线上先把车停成 MANUAL、流程卡在 TRAVEL。 */
             chassis_set_line_station_enabled(false);
-            if (s_post_action_return && s_config.station_ignore_mm > 0) {
-                /* 70/70 脱离后先循迹一段，不判横线：冲过本区域第 2/3 条线 */
+            if (s_post_action_return) {
+                /* 70/70 脱离后先不管横线（包括全黑），直接循迹走 2 秒 */
                 s_station_ignore_active = true;
-                chassis_reset_odometry();
+                s_station_ignore_until_ms =
+                    now_ms() + COMPETITION_POST_RETURN_IGNORE_MS;
             } else {
                 s_station_ignore_active = false;
+                s_station_ignore_until_ms = 0;
             }
             s_post_action_return = false;
             chassis_set_mode(CHASSIS_MODE_LINE);
@@ -732,15 +739,14 @@ static void update_travel(bool source)
         return;
     }
 
-    /* 回零后的 70/70 已把车送回线附近；再循迹 station_ignore_mm，
-       期间不判站点，直接冲过本区域后续横线。 */
+    /* 回零后的 70/70 已把车送回线附近；随后不管横线（包括全黑），
+       直接循迹 2 秒，再恢复站点检测。 */
     if (s_station_ignore_active) {
-        float dx = 0.0f, dy = 0.0f;
-        chassis_get_odometry(&dx, &dy);
-        if (fabsf(dx) + fabsf(dy) < (float)s_config.station_ignore_mm) {
+        if (now_ms() < s_station_ignore_until_ms) {
             return;
         }
         s_station_ignore_active = false;
+        s_station_ignore_until_ms = 0;
         station_detector_reset(&s_station, now_ms());
     }
 
@@ -1515,6 +1521,7 @@ esp_err_t competition_start(void)
         s_search_moving = false;
         s_post_action_return = false;
         s_station_ignore_active = false;
+        s_station_ignore_until_ms = 0;
         s_picked_count = 0;
         s_placed_count = 0;
         s_current_color = VISION_COLOR_UNKNOWN;
@@ -1569,6 +1576,7 @@ static esp_err_t start_pick_batch(uint8_t picks)
         s_search_moving = false;
         s_post_action_return = false;
         s_station_ignore_active = false;
+        s_station_ignore_until_ms = 0;
         s_picked_count = 0;
         s_placed_count = 0;
         s_current_color = VISION_COLOR_UNKNOWN;

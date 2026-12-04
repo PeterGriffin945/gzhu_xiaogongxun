@@ -428,8 +428,8 @@ letter-spacing:0;text-transform:none}
         盲走到第 1/2/3 个圆环 → K230 圆环对位 → 从托盘取料放到地面 →
         收臂同样左 70 / 前 70 → 下一趟；第三趟放完倒退回发车区结束。
         每趟只取 1 件、放 1 件。<br>
-        这两段 70mm 用位置模式，途中黑横线直接冲过去；随后恢复循迹，
-        前 signore mm（默认 300）内仍不判横线，冲过本区域后续线后再正常停车。<br>
+        这两段 70mm 用位置模式；随后立即恢复循迹，<b>前 2 秒不判横线（含全黑）</b>，
+        2 秒后再恢复正常站点停车。<br>
         一键抓取在 SOURCE_IDENTIFY（盲走后找不到物料时，先朝偶发 detected 方向
         做 10mm 小步试探，再做左右 25mm / 前后 30mm 的四向十字微扫）和
         SOURCE_ALIGN 阶段会驱动底盘，请保持周围安全；
@@ -652,7 +652,7 @@ letter-spacing:0;text-transform:none}
         <label class="field">源站第一件前进 mm（sside/sfwd 为 0 时用）<input type="number" data-cfg="senter"></label>
         <label class="field">靶区第一件前进 mm<input type="number" data-cfg="tenter"></label>
         <label class="field">靶区圆环间距 mm<input type="number" data-cfg="tstep"></label>
-        <label class="field">回零后循迹忽略横线 mm（默认 300）<input type="number" data-cfg="signore"></label>
+        <label class="field">旧参数：忽略距离 mm（已改为固定 2s）<input type="number" data-cfg="signore"></label>
       </div>
       <div class="btnrow" style="margin-top:6px">
         <button id="srcBlindRun" class="primary" style="flex:1 1 100%">
@@ -671,9 +671,8 @@ letter-spacing:0;text-transform:none}
         靶区 = <b>tenter + (n-1)×tstep</b> mm（正=前进）。<br>
         取料回零后：<b>视野下 = 底盘左 70mm</b> → <b>视野左 = 底盘前 70mm</b>；<br>
         放料回零后同样左 70 / 前 70。<br>
-        然后立即恢复循迹；但前 <b>signore</b> mm（默认 300）内不判横线，
-        用来冲过本区域第 2/3 条线；走完这段距离后站点检测才重新生效，
-        下一区域的第一条黑线才会停车。<br>
+        然后立即恢复循迹；<b>前 2 秒不判横线（包括全是黑线）</b>，
+        直接往前冲；2 秒后站点检测才重新生效，下一区域的第一条黑线才会停车。<br>
         第三趟放完：位置模式连续<b>倒退 3×sstep + 70mm</b> 回发车区，然后结束。
       </div>
     </div>
@@ -2140,7 +2139,7 @@ function renderParams(j) {
     `source_enter_mm = ${v("senter")}   # 源站第一件前进 mm（sside/sfwd 为 0 时用）`,
     `target_enter_mm = ${v("tenter")}   # 靶区第一件前进 mm`,
     `target_step_mm  = ${v("tstep")}    # 靶区圆环间距 mm`,
-    `station_ignore_mm = ${v("signore")} # 回零后循迹忽略横线 mm`,
+    `station_ignore_mm = ${v("signore")} # 旧字段；回零后现在固定忽略 2s`,
     "",
     `material_target_cx = ${v("mcx")}  material_target_cy = ${v("mcy")}`,
     `vision_tolerance_px = ${v("tol")}  vision_min_confidence = ${v("minconf")}`,
