@@ -49,7 +49,6 @@ bool stepper_lift_enabled(void);
 esp_err_t stepper_start_move(stepper_axis_t axis, int32_t delta_steps, float peak_sps);
 stepper_move_status_t stepper_get_move_status(stepper_axis_t axis);
 bool stepper_move_active(stepper_axis_t axis);
-int32_t stepper_get_move_remaining(stepper_axis_t axis);
 int32_t stepper_get_position(stepper_axis_t axis);
 esp_err_t stepper_set_position(stepper_axis_t axis, int32_t position);
 

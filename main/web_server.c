@@ -18,6 +18,7 @@
 #include "competition.h"
 #include "line_follow.h"
 #include "lu9685.h"
+#include "manipulator.h"
 #include "mecanum.h"
 #include "safety.h"
 #include "settings.h"
@@ -90,6 +91,14 @@ static esp_err_t send_err(httpd_req_t *req, const char *msg)
     return httpd_resp_sendstr(req, msg);
 }
 
+/* 统一 JSON 响应头；len 为 -1 时按 NUL 结尾发送。 */
+static esp_err_t send_json(httpd_req_t *req, const char *body, int len)
+{
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, body, len);
+}
+
 /* 急停锁存期间所有运动类命令一律拒绝，必须显式解除 */
 static bool safety_blocked(httpd_req_t *req)
 {
@@ -102,12 +111,13 @@ static bool safety_blocked(httpd_req_t *req)
     return true;
 }
 
-static bool manual_allowed(httpd_req_t *req)
+static bool manual_allowed_common(httpd_req_t *req, bool allow_debug)
 {
     if (safety_blocked(req)) {
         return false;
     }
-    if (!competition_auto_active()) {
+    if (!competition_auto_active() ||
+        (allow_debug && competition_debug_paused())) {
         return true;
     }
     httpd_resp_set_status(req, "409 Conflict");
@@ -116,19 +126,15 @@ static bool manual_allowed(httpd_req_t *req)
     return false;
 }
 
+static bool manual_allowed(httpd_req_t *req)
+{
+    return manual_allowed_common(req, false);
+}
+
 /* 调试暂停期间允许人工接管底盘/升降/舵机；其余自动流程仍独占执行器 */
 static bool manual_allowed_or_debug(httpd_req_t *req)
 {
-    if (safety_blocked(req)) {
-        return false;
-    }
-    if (!competition_auto_active() || competition_debug_paused()) {
-        return true;
-    }
-    httpd_resp_set_status(req, "409 Conflict");
-    httpd_resp_set_type(req, "application/json");
-    httpd_resp_sendstr(req, "{\"ok\":0,\"msg\":\"automatic mission owns actuators\"}");
-    return false;
+    return manual_allowed_common(req, true);
 }
 
 static esp_err_t index_handler(httpd_req_t *req)
@@ -154,8 +160,9 @@ static esp_err_t status_handler(httpd_req_t *req)
     chassis_get_status(&st);
     line_follow_get_params(&p);
     ads1115_get_latest(v, &seq);
+    uint8_t black_mask = line_follow_black_mask(v);
     for (int i = 0; i < LINE_SENSOR_COUNT; ++i) {
-        black[i] = line_follow_is_black(v[i]) ? 1 : 0;
+        black[i] = (black_mask >> i) & 0x01;
     }
     float chassis_sps = 0.0f, lift_sps = 0.0f;
     chassis_get_speeds(&chassis_sps, &lift_sps);
@@ -171,7 +178,7 @@ static esp_err_t status_handler(httpd_req_t *req)
         "\"srv\":[%.0f,%d,%.0f],\"srv_ok\":%d,\"ctr\":[%d,%d,%d],"
         "\"lift\":%.0f,\"err\":%.2f,\"ls\":%d,\"zpos\":%" PRId32 ",\"zmove\":%d,"
         "\"ws\":[%" PRId32 ",%" PRId32 ",%" PRId32 ",%" PRId32 "],"
-        "\"seq\":%" PRIu32 ",\"estop\":%d,\"wifi\":%d,\"ip\":\"%s\"}",
+        "\"seq\":%" PRIu32 ",\"estop\":%d,\"wifi\":%d,\"tmoving\":%d,\"ip\":\"%s\"}",
         (int)st.mode, st.vx, st.vy, st.omega,
         stepper_chassis_enabled() ? 1 : 0, stepper_lift_enabled() ? 1 : 0,
         p.threshold, p.black_high ? 1 : 0, p.reverse ? 1 : 0,
@@ -187,13 +194,12 @@ static esp_err_t status_handler(httpd_req_t *req)
         stepper_get_position(AXIS_LIFT), stepper_move_active(AXIS_LIFT) ? 1 : 0,
         st.wheel_steps[0], st.wheel_steps[1], st.wheel_steps[2], st.wheel_steps[3],
         seq, safety_is_stopped() ? 1 : 0,
-        wifi_sta_connected() ? 1 : 0, wifi_sta_ip());
+        wifi_sta_connected() ? 1 : 0, chassis_translation_active() ? 1 : 0,
+        wifi_sta_ip());
     if (n < 0 || n >= (int)sizeof(buf)) {
         return httpd_resp_send_500(req);
     }
-    httpd_resp_set_type(req, "application/json");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    return httpd_resp_send(req, buf, n);
+    return send_json(req, buf, n);
 }
 
 static esp_err_t move_handler(httpd_req_t *req)
@@ -278,8 +284,49 @@ static esp_err_t lift_step_handler(httpd_req_t *req)
     float cs = 0.0f, ls = 0.0f;
     chassis_get_speeds(&cs, &ls);
     int32_t target = stepper_get_position(AXIS_LIFT) + steps;
-    esp_err_t err = chassis_lift_move_to(target, ls);
-    return (err == ESP_OK) ? send_ok(req) : send_err(req, "{\"ok\":0,\"msg\":\"超出升降限位\"}");
+    /* 手动/标定/示教：允许越过当前软限位；比赛内部动作仍走带限位的接口 */
+    esp_err_t err = chassis_lift_move_to_unbounded(target, ls);
+    return (err == ESP_OK) ? send_ok(req) : send_err(req, "{\"ok\":0,\"msg\":\"升降移动失败\"}");
+}
+
+/* 绝对目标 Z：由固件用“实际当前位置”计算差值，避免网页旧 zpos 造成相对步数算错。 */
+static esp_err_t lift_to_handler(httpd_req_t *req)
+{
+    if (!manual_allowed_or_debug(req)) {
+        return ESP_OK;
+    }
+    int z = 0;
+    if (!query_int(req, "z", &z) || z > 2000000 || z < -2000000) {
+        return send_err(req, "{\"ok\":0,\"msg\":\"z required (±2000000)\"}");
+    }
+    if (!chassis_lift_idle()) {
+        return send_err(req, "{\"ok\":0,\"msg\":\"升降正在运动\"}");
+    }
+    float cs = 0.0f, ls = 0.0f;
+    chassis_get_speeds(&cs, &ls);
+    esp_err_t err = chassis_lift_move_to_unbounded((int32_t)z, ls);
+    return (err == ESP_OK) ? send_ok(req)
+                           : send_err(req, "{\"ok\":0,\"msg\":\"升降移动失败\"}");
+}
+
+/* 手动/标定：按 mm 做一次开环平移（dx 右、dy 前），先右后前由网页分两次调用。 */
+static esp_err_t translate_handler(httpd_req_t *req)
+{
+    if (!manual_allowed_or_debug(req)) {
+        return ESP_OK;
+    }
+    float dx = 0.0f, dy = 0.0f;
+    bool has_dx = query_float(req, "dx", &dx);
+    bool has_dy = query_float(req, "dy", &dy);
+    if ((!has_dx && !has_dy) || (!isfinite(dx) || !isfinite(dy)) ||
+        (fabsf(dx) < 0.01f && fabsf(dy) < 0.01f)) {
+        return send_err(req, "{\"ok\":0,\"msg\":\"dx/dy required\"}");
+    }
+    competition_config_t cfg;
+    competition_get_config(&cfg);
+    esp_err_t err = chassis_start_translation(dx, dy, cfg.align_speed_sps);
+    return (err == ESP_OK) ? send_ok(req)
+                           : send_err(req, "{\"ok\":0,\"msg\":\"平移失败（正在运动/急停）\"}");
 }
 
 static esp_err_t servo_handler(httpd_req_t *req)
@@ -518,7 +565,8 @@ static esp_err_t competition_status_handler(httpd_req_t *req)
         "\"sside\":%" PRId32 ",\"sfwd\":%" PRId32 ","
         "\"tenter\":%" PRId32 ",\"tstep\":%" PRId32 ","
         "\"tvis\":%d,\"tcx\":%d,\"tcy\":%d,\"ttol\":%d,\"tstepms\":%d,\"tmax\":%d,\"tdir\":%d,"
-        "\"sblack\":%d,\"sconfirm\":%d,\"sclear\":%d,\"srearm\":%d,\"sinterval\":%" PRIu32 "}}",
+        "\"sblack\":%d,\"sconfirm\":%d,\"sclear\":%d,\"srearm\":%d,\"sinterval\":%" PRIu32 ","
+        "\"signore\":%" PRId32 "}}",
         competition_state_name(st.state), competition_error_name(st.error), st.running ? 1 : 0,
         st.debug_mode ? 1 : 0,
         st.debug_paused ? 1 : 0, st.resume_crossing ? 1 : 0, st.pause_kind,
@@ -554,19 +602,17 @@ static esp_err_t competition_status_handler(httpd_req_t *req)
         cfg.tray_speed_angle, cfg.tray_index_ms, cfg.tray_soft_ms,
         cfg.tray_vision_speed, cfg.tray_vision_ms60, cfg.tray_vision_step_ms,
         cfg.source_enter_mm, cfg.source_step_mm, cfg.source_exit_mm,
-        cfg.source_side_mm, cfg.source_forward_steps,
+        cfg.source_side_mm, cfg.source_forward_mm,
         cfg.target_enter_mm, cfg.target_step_mm,
         cfg.tray_vision_enable ? 1 : 0, cfg.tray_target_cx, cfg.tray_target_cy,
         cfg.tray_tolerance_px, cfg.tray_step_ms, cfg.tray_max_steps,
         cfg.tray_dir_sign, cfg.station.min_black,
         cfg.station.confirm_frames, cfg.station.clear_max_black, cfg.station.rearm_frames,
-        cfg.station.min_interval_ms);
+        cfg.station.min_interval_ms, cfg.station_ignore_mm);
     if (n < 0 || n >= (int)sizeof(buf)) {
         return httpd_resp_send_500(req);
     }
-    httpd_resp_set_type(req, "application/json");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    return httpd_resp_send(req, buf, n);
+    return send_json(req, buf, n);
 }
 
 static esp_err_t competition_command_handler(httpd_req_t *req)
@@ -579,6 +625,9 @@ static esp_err_t competition_command_handler(httpd_req_t *req)
     esp_err_t err = ESP_OK;
     if (strcmp(command, "start") == 0) {
         err = competition_start();
+        if (err == ESP_ERR_INVALID_STATE) {
+            return send_err(req, "{\"ok\":0,\"msg\":\"启动失败：流程正在运行或急停未解除\"}");
+        }
     } else if (strcmp(command, "pick_once") == 0) {
         err = competition_pick_once();
         if (err == ESP_ERR_INVALID_STATE) {
@@ -648,9 +697,7 @@ static esp_err_t competition_command_handler(httpd_req_t *req)
         char sbuf[96];
         int sn = snprintf(sbuf, sizeof(sbuf),
                           "{\"ok\":1,\"sstep\":%" PRId32 ",\"odom_y\":%.1f}", mm, oy);
-        httpd_resp_set_type(req, "application/json");
-        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-        return httpd_resp_send(req, sbuf, sn);
+        return send_json(req, sbuf, sn);
     } else {
         /* 调试暂停时也允许人工转盘选槽，方便靶环站放置取料 */
         if (!manual_allowed_or_debug(req)) {
@@ -712,9 +759,7 @@ static esp_err_t competition_command_handler(httpd_req_t *req)
                               (unsigned)cfg.manipulator.tray_angles[0],
                               (unsigned)cfg.manipulator.tray_angles[1],
                               (unsigned)cfg.manipulator.tray_angles[2]);
-            httpd_resp_set_type(req, "application/json");
-            httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-            return httpd_resp_send(req, abuf, an);
+            return send_json(req, abuf, an);
         } else if (strcmp(command, "tray_vision_cfg") == 0) {
             /* 单独保存视觉对中速度角/时间，保留标定确认状态 */
             competition_config_t cfg = { 0 };
@@ -766,9 +811,7 @@ static esp_err_t competition_command_handler(httpd_req_t *req)
                               cfg.manipulator.z_min, cfg.manipulator.z_max,
                               cfg.manipulator.z_ground_pick, cfg.manipulator.z_tray,
                               cfg.manipulator.z_ground_place);
-            httpd_resp_set_type(req, "application/json");
-            httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-            return httpd_resp_send(req, rbuf, rn);
+            return send_json(req, rbuf, rn);
         } else if (strcmp(command, "z_set_min") == 0 || strcmp(command, "z_set_max") == 0) {
             /* 限位优先级最高：动作 Z 超出时由 competition_set_z_limits 自动夹紧 */
             if (!chassis_lift_idle()) {
@@ -808,9 +851,7 @@ static esp_err_t competition_command_handler(httpd_req_t *req)
                               pos, cfg.manipulator.z_min, cfg.manipulator.z_max,
                               cfg.manipulator.z_ground_pick, cfg.manipulator.z_tray,
                               cfg.manipulator.z_ground_place, clamped ? 1 : 0);
-            httpd_resp_set_type(req, "application/json");
-            httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-            return httpd_resp_send(req, zbuf, zn);
+            return send_json(req, zbuf, zn);
         } else if (strcmp(command, "gripper_open") == 0 || strcmp(command, "gripper_close") == 0) {
             /* 直接使用示教保存的张开/夹紧角度 */
             competition_config_t cfg = { 0 };
@@ -911,7 +952,7 @@ static esp_err_t competition_config_handler(httpd_req_t *req)
     READ_CFG_INT("senter", cfg.source_enter_mm);
     READ_CFG_INT("sstep", cfg.source_step_mm);
     READ_CFG_INT("sside", cfg.source_side_mm);
-    READ_CFG_INT("sfwd", cfg.source_forward_steps);
+    READ_CFG_INT("sfwd", cfg.source_forward_mm);
     READ_CFG_INT("sexit", cfg.source_exit_mm);
     READ_CFG_INT("tenter", cfg.target_enter_mm);
     READ_CFG_INT("tstep", cfg.target_step_mm);
@@ -927,6 +968,7 @@ static esp_err_t competition_config_handler(httpd_req_t *req)
     READ_CFG_INT("sclear", cfg.station.clear_max_black);
     READ_CFG_INT("srearm", cfg.station.rearm_frames);
     READ_CFG_INT("sinterval", cfg.station.min_interval_ms);
+    READ_CFG_INT("signore", cfg.station_ignore_mm);
     int confirm = 0;
     bool has_confirm = query_int(req, "confirm", &confirm);
     if (!cfg_changed && !has_confirm) {
@@ -934,22 +976,8 @@ static esp_err_t competition_config_handler(httpd_req_t *req)
         return send_err(req, "{\"ok\":0,\"msg\":\"no recognized config fields\"}");
     }
     /* 限位优先级最高：运输/动作 Z 超出 [z_min, z_max] 时自动夹紧 */
-    if (cfg.manipulator.z_min < cfg.manipulator.z_max) {
-        int32_t lo = cfg.manipulator.z_min;
-        int32_t *targets[4] = {
-            &cfg.manipulator.z_transport,
-            &cfg.manipulator.z_ground_pick,
-            &cfg.manipulator.z_tray,
-            &cfg.manipulator.z_ground_place,
-        };
-        for (int i = 0; i < 4; ++i) {
-            if (*targets[i] < lo) {
-                *targets[i] = lo;
-            } else if (*targets[i] > cfg.manipulator.z_max) {
-                *targets[i] = cfg.manipulator.z_max;
-            }
-        }
-    }
+    manipulator_clamp_z_targets(&cfg.manipulator, cfg.manipulator.z_min,
+                                cfg.manipulator.z_max);
     esp_err_t err = competition_set_config(&cfg, confirm != 0);
     if (err == ESP_OK) {
         /* 标定值持久化：下次上电直接恢复，动作脚本无需重填 */
@@ -1060,10 +1088,17 @@ static esp_err_t competition_teach_handler(httpd_req_t *req)
             }
             value = current + (long)dsteps;
         }
-        if (value < (long)cfg.manipulator.z_min || value > (long)cfg.manipulator.z_max) {
-            return send_err(req, "{\"ok\":0,\"msg\":\"目标超出升降软限位\"}");
-        }
+        /* 标定即真源：记录的新工位若在旧限位外，自动扩展限位；
+           不再用旧限位拒绝标定（否则每次标定都提示“超出升降限位”）。 */
         *z_field = (int32_t)value;
+        if (value < (long)cfg.manipulator.z_min) {
+            cfg.manipulator.z_min = (int32_t)value;
+        }
+        if (value > (long)cfg.manipulator.z_max) {
+            cfg.manipulator.z_max = (int32_t)value;
+        }
+        manipulator_clamp_z_targets(&cfg.manipulator, cfg.manipulator.z_min,
+                                    cfg.manipulator.z_max);
     } else {
         return send_err(req, "{\"ok\":0,\"msg\":\"unknown step\"}");
     }
@@ -1081,9 +1116,7 @@ static esp_err_t competition_teach_handler(httpd_req_t *req)
     int n = snprintf(buf, sizeof(buf),
                      "{\"ok\":1,\"step\":\"%s\",\"value\":%ld,\"current\":%ld}",
                      step, value, current);
-    httpd_resp_set_type(req, "application/json");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    return httpd_resp_send(req, buf, n);
+    return send_json(req, buf, n);
 }
 
 /* ---------------- K230 翻转控制（网页只调左右/上下） ---------------- */
@@ -1118,9 +1151,7 @@ static esp_err_t k230_config_handler(httpd_req_t *req)
     int n = snprintf(buf, sizeof(buf),
                      "{\"ok\":1,\"hm\":%d,\"vm\":%d,\"online\":%d}",
                      hm, vm, k230_link_online() ? 1 : 0);
-    httpd_resp_set_type(req, "application/json");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    httpd_resp_send(req, buf, n);
+    (void)send_json(req, buf, n);
     return ESP_OK;
 }
 
@@ -1149,6 +1180,8 @@ esp_err_t web_server_start(void)
         { .uri = "/api/en", .method = HTTP_GET, .handler = enable_handler },
         { .uri = "/api/lift", .method = HTTP_GET, .handler = lift_handler },
         { .uri = "/api/lift_step", .method = HTTP_GET, .handler = lift_step_handler },
+        { .uri = "/api/lift_to", .method = HTTP_GET, .handler = lift_to_handler },
+        { .uri = "/api/translate", .method = HTTP_GET, .handler = translate_handler },
         { .uri = "/api/servo", .method = HTTP_GET, .handler = servo_handler },
         { .uri = "/api/line", .method = HTTP_GET, .handler = line_handler },
         { .uri = "/api/stop", .method = HTTP_GET, .handler = stop_handler },

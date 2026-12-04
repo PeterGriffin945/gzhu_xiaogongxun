@@ -138,26 +138,14 @@ esp_err_t manipulator_start(manipulator_operation_t operation)
     return ESP_OK;
 }
 
-/* CH8 夹爪：MG996R 180° 位置舵机，慢速缓动，等运动完成后再加稳定时间。 */
-static esp_err_t start_gripper(uint16_t angle, uint16_t settle_ms)
+/* CH0 底座 / CH8 夹爪：同为 MG996R 180° 位置舵机，慢速缓动，
+   等运动完成后再加稳定时间。 */
+static esp_err_t start_servo(uint8_t channel, uint16_t angle, uint16_t settle_ms)
 {
-    esp_err_t err = lu9685_move_deg(LU9685_CH_GRIPPER, (float)angle);
+    esp_err_t err = lu9685_move_deg(channel, (float)angle);
     if (err == ESP_OK) {
         s_wait_servo = true;
-        s_wait_channel = LU9685_CH_GRIPPER;
-        s_wait_settle_ms = settle_ms;
-        s_wait_until_ms = 0;
-    }
-    return err;
-}
-
-/* CH0 底座：MG996R 180° 位置舵机，慢速缓动，等运动完成后再加稳定时间。 */
-static esp_err_t start_base(uint16_t angle, uint16_t settle_ms)
-{
-    esp_err_t err = lu9685_move_deg(LU9685_CH_BASE, (float)angle);
-    if (err == ESP_OK) {
-        s_wait_servo = true;
-        s_wait_channel = LU9685_CH_BASE;
+        s_wait_channel = channel;
         s_wait_settle_ms = settle_ms;
         s_wait_until_ms = 0;
     }
@@ -169,18 +157,23 @@ static esp_err_t start_action(manipulator_action_t action)
     s_wait_servo = false;
     switch (action) {
         case ACTION_BASE_STOW:
-            return start_base(s_config.base_stow, s_config.base_settle_ms);
+            return start_servo(LU9685_CH_BASE, s_config.base_stow,
+                               s_config.base_settle_ms);
         case ACTION_BASE_PICK:
-            return start_base(s_config.base_pick, s_config.base_settle_ms);
+            return start_servo(LU9685_CH_BASE, s_config.base_pick,
+                               s_config.base_settle_ms);
         case ACTION_BASE_TRAY:
-            return start_base(s_config.tray_angles[s_tray_slot],
-                              s_config.base_settle_ms);
+            return start_servo(LU9685_CH_BASE, s_config.tray_angles[s_tray_slot],
+                               s_config.base_settle_ms);
         case ACTION_BASE_PLACE:
-            return start_base(s_config.base_place, s_config.base_settle_ms);
+            return start_servo(LU9685_CH_BASE, s_config.base_place,
+                               s_config.base_settle_ms);
         case ACTION_GRIPPER_OPEN:
-            return start_gripper(s_config.gripper_open, s_config.gripper_settle_ms);
+            return start_servo(LU9685_CH_GRIPPER, s_config.gripper_open,
+                               s_config.gripper_settle_ms);
         case ACTION_GRIPPER_CLOSED:
-            return start_gripper(s_config.gripper_closed, s_config.gripper_settle_ms);
+            return start_servo(LU9685_CH_GRIPPER, s_config.gripper_closed,
+                               s_config.gripper_settle_ms);
         case ACTION_Z_TRANSPORT:
             s_z_target = s_config.z_transport;
             break;
@@ -256,9 +249,24 @@ bool manipulator_busy(void)
     return s_status == MANIPULATOR_RUNNING;
 }
 
-esp_err_t manipulator_last_error(void)
+void manipulator_clamp_z_targets(manipulator_config_t *m, int32_t lo, int32_t hi)
 {
-    return s_last_error;
+    if (m == NULL || lo >= hi) {
+        return;
+    }
+    int32_t *targets[4] = {
+        &m->z_transport,
+        &m->z_ground_pick,
+        &m->z_tray,
+        &m->z_ground_place,
+    };
+    for (int i = 0; i < 4; ++i) {
+        if (*targets[i] < lo) {
+            *targets[i] = lo;
+        } else if (*targets[i] > hi) {
+            *targets[i] = hi;
+        }
+    }
 }
 
 void manipulator_abort(void)
@@ -268,9 +276,4 @@ void manipulator_abort(void)
     }
     s_step_started = false;
     s_wait_servo = false;
-}
-
-uint8_t manipulator_current_step(void)
-{
-    return s_step;
 }

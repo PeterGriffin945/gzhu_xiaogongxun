@@ -4,6 +4,7 @@
  */
 #include "settings.h"
 
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -20,21 +21,19 @@
 #include "k230_link.h"
 #include "line_follow.h"
 #include "lu9685.h"
+#include "mecanum.h"
 #include "stepper.h"
 
 #define SETTINGS_NAMESPACE "tuning"
 #define SETTINGS_KEY       "blob"
 #define SETTINGS_COMP_KEY  "comp"
-#define SETTINGS_K230VIS_KEY "k230vis"
 #define SETTINGS_K230FLIP_KEY "k2flip"
 #define SETTINGS_MAGIC     0x54554E45U   /* 'TUNE' */
 #define COMP_SETTINGS_MAGIC 0x434F4D50U  /* 'COMP' */
-#define K230VIS_MAGIC      0x4B325643U   /* 'K2VC' */
-#define K230VIS_VERSION    1
 #define K230FLIP_MAGIC     0x4B32464CU   /* 'K2FL' */
 #define K230FLIP_VERSION   1
-/* v15：进站盲走新增 source_side_mm / source_forward_steps（v14 自动迁移，值为 0）。 */
-#define COMP_SETTINGS_VERSION 15
+/* v17：源站前进距离从微步改为 mm（source_forward_mm），旧值自动换算。 */
+#define COMP_SETTINGS_VERSION 17
 /* v2：速度/加速度单位从整步改为 1/16 微步，旧值必须丢弃后按新默认重来 */
 #define SETTINGS_VERSION   2
 #define SETTINGS_DEBOUNCE_US (2 * 1000 * 1000)
@@ -74,13 +73,6 @@ typedef struct {
     uint32_t magic;
     uint16_t version;
     uint16_t size;
-    k230_vision_config_t config;
-} k230_vision_blob_t;
-
-typedef struct {
-    uint32_t magic;
-    uint16_t version;
-    uint16_t size;
     uint8_t flags;
 } k230_flip_blob_t;
 
@@ -88,7 +80,34 @@ static SemaphoreHandle_t s_mutex;
 static portMUX_TYPE s_state_mux = portMUX_INITIALIZER_UNLOCKED;
 static bool s_dirty;
 static int64_t s_dirty_us;
-static volatile bool s_last_ok;
+
+static esp_err_t nvs_write_blob(const char *key, const void *data, size_t len)
+{
+    nvs_handle_t handle = 0;
+    esp_err_t err = nvs_open(SETTINGS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err == ESP_OK) {
+        err = nvs_set_blob(handle, key, data, len);
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    if (handle != 0) {
+        nvs_close(handle);
+    }
+    return err;
+}
+
+static esp_err_t nvs_read_blob(const char *key, void *data, size_t *len)
+{
+    nvs_handle_t handle = 0;
+    esp_err_t err = nvs_open(SETTINGS_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs_get_blob(handle, key, data, len);
+    nvs_close(handle);
+    return err;
+}
 
 static bool save_blob(void)
 {
@@ -114,17 +133,7 @@ static bool save_blob(void)
     blob.center[1] = lu9685_get_center(LU9685_CH_TRAY);
     blob.center[2] = lu9685_get_center(LU9685_CH_GRIPPER);
 
-    nvs_handle_t handle = 0;
-    esp_err_t err = nvs_open(SETTINGS_NAMESPACE, NVS_READWRITE, &handle);
-    if (err == ESP_OK) {
-        err = nvs_set_blob(handle, SETTINGS_KEY, &blob, sizeof(blob));
-    }
-    if (err == ESP_OK) {
-        err = nvs_commit(handle);
-    }
-    if (handle != 0) {
-        nvs_close(handle);
-    }
+    esp_err_t err = nvs_write_blob(SETTINGS_KEY, &blob, sizeof(blob));
 
     if (err == ESP_OK) {
         ESP_LOGI(TAG, "saved: kp=%.2f kd=%.2f th=%.2f om=%.1f acc=%.0f",
@@ -132,7 +141,6 @@ static bool save_blob(void)
     } else {
         ESP_LOGW(TAG, "save failed: %s", esp_err_to_name(err));
     }
-    s_last_ok = (err == ESP_OK);
     return err == ESP_OK;
 }
 
@@ -160,11 +168,6 @@ void settings_request_save(void)
     s_dirty = true;
     s_dirty_us = esp_timer_get_time();
     taskEXIT_CRITICAL(&s_state_mux);
-}
-
-bool settings_last_save_ok(void)
-{
-    return s_last_ok;
 }
 
 static void apply_blob(const settings_blob_t *blob)
@@ -196,16 +199,9 @@ static void apply_blob(const settings_blob_t *blob)
 
 static esp_err_t load_and_apply(void)
 {
-    nvs_handle_t handle = 0;
-    esp_err_t err = nvs_open(SETTINGS_NAMESPACE, NVS_READONLY, &handle);
-    if (err != ESP_OK) {
-        return err;
-    }
     settings_blob_t blob;
     size_t length = sizeof(blob);
-    err = nvs_get_blob(handle, SETTINGS_KEY, &blob, &length);
-    nvs_close(handle);
-
+    esp_err_t err = nvs_read_blob(SETTINGS_KEY, &blob, &length);
     if (err != ESP_OK) {
         return err;
     }
@@ -284,17 +280,7 @@ esp_err_t settings_save_competition(const competition_config_t *config, bool con
     blob.confirmed = confirmed ? 1 : 0;
     blob.config = *config;
 
-    nvs_handle_t handle = 0;
-    esp_err_t err = nvs_open(SETTINGS_NAMESPACE, NVS_READWRITE, &handle);
-    if (err == ESP_OK) {
-        err = nvs_set_blob(handle, SETTINGS_COMP_KEY, &blob, sizeof(blob));
-    }
-    if (err == ESP_OK) {
-        err = nvs_commit(handle);
-    }
-    if (handle != 0) {
-        nvs_close(handle);
-    }
+    esp_err_t err = nvs_write_blob(SETTINGS_COMP_KEY, &blob, sizeof(blob));
     if (err == ESP_OK) {
         ESP_LOGI(TAG, "saved arm config: bstow=%u bpick=%u btray=%u bplace=%u "
                       "gopen=%u gclose=%u zpick=%ld",
@@ -311,21 +297,20 @@ esp_err_t settings_save_competition(const competition_config_t *config, bool con
     return err;
 }
 
+static int32_t wheel_steps_to_mm(int32_t steps)
+{
+    return (int32_t)lroundf(mecanum_steps_to_mps(steps) * 1000.0f);
+}
+
 esp_err_t settings_load_competition(competition_config_t *config, bool *confirmed)
 {
     if (config == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    nvs_handle_t handle = 0;
-    esp_err_t err = nvs_open(SETTINGS_NAMESPACE, NVS_READONLY, &handle);
-    if (err != ESP_OK) {
-        return err;
-    }
     competition_blob_t blob;
     memset(&blob, 0, sizeof(blob));
     size_t length = sizeof(blob);
-    err = nvs_get_blob(handle, SETTINGS_COMP_KEY, &blob, &length);
-    nvs_close(handle);
+    esp_err_t err = nvs_read_blob(SETTINGS_COMP_KEY, &blob, &length);
     if (err != ESP_OK) {
         return err;
     }
@@ -333,11 +318,30 @@ esp_err_t settings_load_competition(competition_config_t *config, bool *confirme
        memset 已把新增字段清 0，因此旧行为回退到 source_enter_mm。 */
     const size_t v14_length = offsetof(competition_blob_t, config) +
                               offsetof(competition_config_t, source_side_mm);
+    const size_t v15_length = offsetof(competition_blob_t, config) +
+                              offsetof(competition_config_t, station_ignore_mm);
+    const size_t v16_length = offsetof(competition_blob_t, config) +
+                              offsetof(competition_config_t, source_forward_mm);
     if (blob.magic == COMP_SETTINGS_MAGIC && blob.version == 14 &&
         length == v14_length) {
         blob.config.source_side_mm = 0;
         blob.config.source_forward_steps = 0;
-        ESP_LOGI(TAG, "migrated arm config v14 -> v15 (legacy source fallback)");
+        blob.config.station_ignore_mm = COMPETITION_STATION_IGNORE_MM_DEFAULT;
+        blob.config.source_forward_mm = 0;
+        ESP_LOGI(TAG, "migrated arm config v14 -> v17 (legacy source fallback)");
+    } else if (blob.magic == COMP_SETTINGS_MAGIC && blob.version == 15 &&
+               length == v15_length) {
+        /* v15 -> v17：新增 station_ignore_mm 与 source_forward_mm */
+        blob.config.station_ignore_mm = COMPETITION_STATION_IGNORE_MM_DEFAULT;
+        blob.config.source_forward_mm =
+            wheel_steps_to_mm(blob.config.source_forward_steps);
+        ESP_LOGI(TAG, "migrated arm config v15 -> v17");
+    } else if (blob.magic == COMP_SETTINGS_MAGIC && blob.version == 16 &&
+               length == v16_length) {
+        /* v16 -> v17：旧 source_forward_steps（微步）换算为 mm */
+        blob.config.source_forward_mm =
+            wheel_steps_to_mm(blob.config.source_forward_steps);
+        ESP_LOGI(TAG, "migrated arm config v16 -> v17 (forward steps -> mm)");
     } else if (length != sizeof(blob) || blob.magic != COMP_SETTINGS_MAGIC ||
                blob.version != COMP_SETTINGS_VERSION) {
         ESP_LOGW(TAG, "arm config ignored (len=%u ver=%u)", (unsigned)length,
@@ -356,66 +360,6 @@ esp_err_t settings_load_competition(competition_config_t *config, bool *confirme
     return ESP_OK;
 }
 
-esp_err_t settings_save_k230_vision(const k230_vision_config_t *cfg)
-{
-    if (cfg == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    k230_vision_blob_t blob;
-    memset(&blob, 0, sizeof(blob));
-    blob.magic = K230VIS_MAGIC;
-    blob.version = K230VIS_VERSION;
-    blob.size = (uint16_t)sizeof(blob);
-    blob.config = *cfg;
-
-    nvs_handle_t handle = 0;
-    esp_err_t err = nvs_open(SETTINGS_NAMESPACE, NVS_READWRITE, &handle);
-    if (err == ESP_OK) {
-        err = nvs_set_blob(handle, SETTINGS_K230VIS_KEY, &blob, sizeof(blob));
-    }
-    if (err == ESP_OK) {
-        err = nvs_commit(handle);
-    }
-    if (handle != 0) {
-        nvs_close(handle);
-    }
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "save k230 vision failed: %s", esp_err_to_name(err));
-    }
-    return err;
-}
-
-esp_err_t settings_load_k230_vision(k230_vision_config_t *cfg)
-{
-    if (cfg == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    nvs_handle_t handle = 0;
-    esp_err_t err = nvs_open(SETTINGS_NAMESPACE, NVS_READONLY, &handle);
-    if (err != ESP_OK) {
-        return err;
-    }
-    k230_vision_blob_t blob;
-    size_t length = sizeof(blob);
-    err = nvs_get_blob(handle, SETTINGS_K230VIS_KEY, &blob, &length);
-    nvs_close(handle);
-    if (err != ESP_OK) {
-        return err;
-    }
-    if (length != sizeof(blob) || blob.magic != K230VIS_MAGIC ||
-        blob.version != K230VIS_VERSION) {
-        ESP_LOGW(TAG, "k230 vision blob ignored (len=%u ver=%u)",
-                 (unsigned)length, (unsigned)blob.version);
-        return ESP_ERR_INVALID_STATE;
-    }
-    *cfg = blob.config;
-    ESP_LOGI(TAG, "loaded k230 vision: roi=(%u,%u,%u,%u) min_px=%u",
-             (unsigned)cfg->material_roi[0], (unsigned)cfg->material_roi[1],
-             (unsigned)cfg->material_roi[2], (unsigned)cfg->material_roi[3],
-             (unsigned)cfg->material_min_pixels);
-    return ESP_OK;
-}
-
 esp_err_t settings_save_k230_flip(uint8_t flags)
 {
     k230_flip_blob_t blob;
@@ -425,18 +369,7 @@ esp_err_t settings_save_k230_flip(uint8_t flags)
     blob.size = (uint16_t)sizeof(blob);
     blob.flags = flags & 0x03;
 
-    nvs_handle_t handle = 0;
-    esp_err_t err = nvs_open(SETTINGS_NAMESPACE, NVS_READWRITE, &handle);
-    if (err == ESP_OK) {
-        err = nvs_set_blob(handle, SETTINGS_K230FLIP_KEY, &blob, sizeof(blob));
-    }
-    if (err == ESP_OK) {
-        err = nvs_commit(handle);
-    }
-    if (handle != 0) {
-        nvs_close(handle);
-    }
-    return err;
+    return nvs_write_blob(SETTINGS_K230FLIP_KEY, &blob, sizeof(blob));
 }
 
 esp_err_t settings_load_k230_flip(uint8_t *flags)
@@ -444,15 +377,9 @@ esp_err_t settings_load_k230_flip(uint8_t *flags)
     if (flags == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    nvs_handle_t handle = 0;
-    esp_err_t err = nvs_open(SETTINGS_NAMESPACE, NVS_READONLY, &handle);
-    if (err != ESP_OK) {
-        return err;
-    }
     k230_flip_blob_t blob;
     size_t length = sizeof(blob);
-    err = nvs_get_blob(handle, SETTINGS_K230FLIP_KEY, &blob, &length);
-    nvs_close(handle);
+    esp_err_t err = nvs_read_blob(SETTINGS_K230FLIP_KEY, &blob, &length);
     if (err != ESP_OK) {
         return err;
     }

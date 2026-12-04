@@ -27,7 +27,6 @@ static line_params_t s_params;
 static float s_integral;
 static float s_last_error;
 static float s_last_omega;
-static volatile float s_last_error_out;
 static int64_t s_lost_since_us;
 
 void line_follow_init(void)
@@ -86,11 +85,29 @@ void line_follow_set_params(const line_params_t *in)
     taskEXIT_CRITICAL(&s_param_mux);
 }
 
+/* 黑线裕量：>0 表示当前电平判黑；同一函数同时供布尔判定与加权使用。 */
+static inline float black_margin(const line_params_t *p, float voltage)
+{
+    return p->black_high ? (voltage - p->threshold)
+                         : (p->threshold - voltage);
+}
+
 bool line_follow_is_black(float voltage)
 {
     line_params_t p;
     line_follow_get_params(&p);
-    return p.black_high ? (voltage > p.threshold) : (voltage < p.threshold);
+    return black_margin(&p, voltage) > 0.0f;
+}
+
+uint8_t line_follow_black_mask(const float v[8])
+{
+    uint8_t mask = 0;
+    for (int i = 0; i < LINE_SENSOR_COUNT; ++i) {
+        if (line_follow_is_black(v[i])) {
+            mask |= (uint8_t)(1U << i);
+        }
+    }
+    return mask;
 }
 
 void line_follow_reset(void)
@@ -98,7 +115,6 @@ void line_follow_reset(void)
     s_integral = 0.0f;
     s_last_error = 0.0f;
     s_last_omega = 0.0f;
-    s_last_error_out = 0.0f;
     s_lost_since_us = 0;
 }
 
@@ -122,11 +138,11 @@ float line_follow_update(const float v[8], float dt, bool *line_seen, float *err
     const float span = fmaxf(0.5f, p.threshold * 0.25f);
 
     for (int i = 0; i < LINE_SENSOR_COUNT; ++i) {
-        bool black = p.black_high ? (v[i] > p.threshold) : (v[i] < p.threshold);
+        float d = black_margin(&p, v[i]);
+        bool black = d > 0.0f;
         if (black) {
             any_black = true;
         }
-        float d = p.black_high ? (v[i] - p.threshold) : (p.threshold - v[i]);
         float w = d / span;
         if (w < 0.0f) {
             w = 0.0f;
@@ -163,7 +179,6 @@ float line_follow_update(const float v[8], float dt, bool *line_seen, float *err
     float error = sum_wp / sum_w;
     float derivative = (error - s_last_error) / dt;
     s_last_error = error;
-    s_last_error_out = error;
     if (error_out != NULL) {
         *error_out = error;
     }
@@ -201,9 +216,4 @@ float line_follow_update(const float v[8], float dt, bool *line_seen, float *err
     }
     s_last_omega = target;
     return s_last_omega;
-}
-
-float line_follow_get_error(void)
-{
-    return s_last_error_out;
 }

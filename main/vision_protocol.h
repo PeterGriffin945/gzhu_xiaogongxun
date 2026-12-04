@@ -17,7 +17,7 @@ typedef enum {
     VISION_MSG_HEARTBEAT = 0x02,
     VISION_MSG_ACK = 0x03,
     VISION_MSG_TARGET = 0x04,   /* 网页设置准星：x/y/region（uint16 LE） */
-    VISION_MSG_CONFIG = 0x05,   /* 保留：旧版阈值配置帧（K230 已忽略） */
+    /* 0x05 原 VISION_MSG_CONFIG：阈值/ROI 配置帧已废弃，编号保留不复用。 */
     VISION_MSG_FLIP = 0x06,     /* 网页控制翻转：bit0 左右，bit1 上下 */
     VISION_MSG_FLIP_STATE = 0x07, /* K230 回报当前翻转状态 */
     VISION_MSG_DETECTION = 0x10,

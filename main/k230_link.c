@@ -1,7 +1,5 @@
 #include "k230_link.h"
 
-#include <string.h>
-
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -27,9 +25,6 @@ static uint16_t s_target_x = 320;
 static uint16_t s_target_y = 240;
 static uint16_t s_target_region = 20;
 static uint8_t s_flip_flags;   /* 请求的翻转：bit0 左右，bit1 上下 */
-/* K230 阈值/ROI/过滤配置：旧版网页功能，保留结构但不再下发 */
-static k230_vision_config_t s_vision_cfg;
-static bool s_vision_cfg_valid;
 
 static int64_t now_ms(void)
 {
@@ -57,11 +52,6 @@ static esp_err_t send_frame(uint8_t type, const uint8_t *payload, uint8_t length
     xSemaphoreGive(s_tx_mutex);
     if (written != (int)raw_length) {
         return ESP_FAIL;
-    }
-    if (type == VISION_MSG_COMMAND && length == 1) {
-        taskENTER_CRITICAL(&s_state_mux);
-        s_status.last_command_seq = seq;
-        taskEXIT_CRITICAL(&s_state_mux);
     }
     if (seq_out != NULL) {
         *seq_out = seq;
@@ -103,7 +93,6 @@ static void handle_frame(const vision_frame_t *frame)
     int64_t received_ms = now_ms();
     taskENTER_CRITICAL(&s_state_mux);
     s_status.valid_frames++;
-    s_status.last_rx_seq = frame->seq;
     s_status.last_rx_ms = received_ms;
     taskEXIT_CRITICAL(&s_state_mux);
 
@@ -253,77 +242,6 @@ esp_err_t k230_link_set_mode(vision_mode_t mode)
     /* 两轮都没有 ACK：命令本身已发出，交给上层识别超时处理，不误报链路错误。 */
     ESP_LOGW(TAG, "mode %d not acked, continuing", (int)mode);
     return ESP_OK;
-}
-
-_Static_assert(sizeof(k230_vision_config_t) == 59,
-               "k230_vision_config_t must stay 59 bytes for the K230 unpack");
-
-void k230_vision_config_default(k230_vision_config_t *cfg)
-{
-    if (cfg == NULL) {
-        return;
-    }
-    static const int8_t th[3][6] = {
-        { 0, 45, 5, 1, 1, 127 },       /* 红 */
-        { 30, 80, -60, -15, 5, 50 },   /* 绿 */
-        { 20, 70, -10, 30, -60, -10 }, /* 蓝 */
-    };
-    memset(cfg, 0, sizeof(*cfg));
-    memcpy(cfg->thresholds, th, sizeof(th));
-    cfg->material_roi[0] = 40;
-    cfg->material_roi[1] = 20;
-    cfg->material_roi[2] = 560;
-    cfg->material_roi[3] = 320;
-    cfg->ring_roi[0] = 40;
-    cfg->ring_roi[1] = 20;
-    cfg->ring_roi[2] = 560;
-    cfg->ring_roi[3] = 340;
-    cfg->material_min_pixels = 1200;
-    cfg->material_min_area = 1200;
-    cfg->ring_min_pixels = 1000;
-    cfg->ring_min_area = 1000;
-    cfg->material_min_fill = 48;
-    cfg->ring_min_fill = 35;
-    cfg->material_min_round = 45;
-    cfg->ring_min_round = 45;
-    cfg->material_max_aspect_x100 = 165;
-    cfg->ring_max_aspect_x100 = 165;
-    cfg->material_max_area = 80000;
-    cfg->ring_max_area = 80000;
-    cfg->flags = K230_VISION_FLAG_STRICT_ROI |
-                 K230_VISION_FLAG_SHAPE_FILTER |
-                 K230_VISION_FLAG_COLOR_FILTER;
-}
-
-void k230_link_set_vision_config(const k230_vision_config_t *cfg)
-{
-    if (cfg == NULL) {
-        return;
-    }
-    k230_vision_config_t local = *cfg;
-    taskENTER_CRITICAL(&s_state_mux);
-    s_vision_cfg = local;
-    s_vision_cfg_valid = true;
-    taskEXIT_CRITICAL(&s_state_mux);
-
-    if (k230_link_online()) {
-        (void)send_frame(VISION_MSG_CONFIG, (const uint8_t *)&local,
-                         (uint8_t)sizeof(local), NULL);
-    }
-}
-
-bool k230_link_get_vision_config(k230_vision_config_t *out)
-{
-    if (out == NULL) {
-        return false;
-    }
-    taskENTER_CRITICAL(&s_state_mux);
-    bool valid = s_vision_cfg_valid;
-    if (valid) {
-        *out = s_vision_cfg;
-    }
-    taskEXIT_CRITICAL(&s_state_mux);
-    return valid;
 }
 
 void k230_link_set_target(uint16_t x, uint16_t y, uint16_t region)

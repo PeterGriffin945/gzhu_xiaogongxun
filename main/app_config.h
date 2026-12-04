@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 /* ==========================================================================
- * 一、步进电机 (5 × DRV8825，整步模式)
+ * 一、步进电机 (5 × DRV8825，1/16 细分；以下步数/步每秒/加速度均为微步单位)
  * ========================================================================== */
 #define PIN_M1_RR_STEP   3      /* 电机1 右后轮 STEP */
 #define PIN_M1_RR_DIR    46
@@ -125,10 +125,6 @@ extern "C" {
 #define LIFT_SPEED_MIN              (100.0f * LIFT_MICROSTEP)    /* 1600 */
 #define LIFT_SPEED_MAX              STEPPER_MAX_SPEED            /* 10000 */
 
-/* 仅保留给 lu9685_move_timed 的兜底行程时间；位置舵机不再使用速度角。 */
-#define ARM_BASE_SPEED_ANGLE_DEFAULT 60
-#define ARM_BASE_SWEEP_MS_DEFAULT    2400U
-
 /* 舵机类型与行程
  * CH0 底座：MG996R 180° 位置舵机，绝对角度 0~180°；
  * CH8 夹爪：MG996R 180° 位置舵机，绝对角度 0~180°；
@@ -137,16 +133,9 @@ extern "C" {
  * LU9685 收到单字节角度后，内部按 50Hz（20ms 帧）输出 PWM：
  *   0° = 0.5ms，45° = 1.0ms，90° = 1.5ms，135° = 2.0ms，180° = 2.5ms。
  * 因此位置舵机写角度即到位并保持，不需要 ESP32 自己产生脉冲。 */
-#define SERVO_PWM_FRAME_MS        20U
-#define SERVO_PULSE_MIN_US        500U
-#define SERVO_PULSE_MAX_US        2500U
 /* 底座位置舵机软件缓动：每 30ms 走 1°，约 33°/s；夹爪保持原来的快速响应 */
 #define SERVO_SLOW_STEP_DEG       1U
 #define SERVO_SLOW_STEP_MS        30U
-#define SERVO_BASE_TRAVEL_DEG     180.0f
-#define SERVO_BASE_MIN_DEG        0.0f
-#define SERVO_BASE_MAX_DEG        180.0f
-#define SERVO_GRIPPER_TRAVEL_DEG  180.0f
 /* 连续舵机（CH4）的停止角/中位 */
 #define SERVO_BASE_STOP_DEG       90U
 /* 单次定时点动最长持续时间：无论标定值多大，到点必定写停止角 */
@@ -168,11 +157,14 @@ extern "C" {
  * ========================================================================== */
 #define WIFI_SSID   "哇哇哇哇哇"
 #define WIFI_PASS   "13532535322"
-#define WIFI_MAX_RETRY 0     /* 0 = 无限重连 */
 
 /* 兜底 AP：路由连不上时，手机可连这个热点访问 http://192.168.4.1/ */
-#define WIFI_AP_SSID  "mecanum-car"
-#define WIFI_AP_PASS  "mecanum123"
+#define WIFI_AP_SSID   "mecanum-car"
+#define WIFI_AP_PASS   "mecanum123"
+#define WIFI_HOSTNAME  "mecanum-car"
+#define WIFI_AP_CHANNEL 6
+#define WIFI_AP_MAX_CONN 2
+#define WIFI_SCAN_MAX_AP 8
 
 #ifdef __cplusplus
 }

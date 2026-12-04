@@ -24,9 +24,6 @@ void settings_request_save(void);
 /** 立即保存（网页“保存参数”按钮） */
 esp_err_t settings_save_now(void);
 
-/** 最近一次保存是否成功（供状态/日志使用） */
-bool settings_last_save_ok(void);
-
 /**
  * @brief 保存/读取机械臂与舵机标定（competition_config_t）
  *
@@ -35,10 +32,6 @@ bool settings_last_save_ok(void);
  */
 esp_err_t settings_save_competition(const competition_config_t *config, bool confirmed);
 esp_err_t settings_load_competition(competition_config_t *config, bool *confirmed);
-
-/** K230 视觉阈值/ROI/过滤的独立 NVS blob（保留兼容，不再由网页修改）。 */
-esp_err_t settings_save_k230_vision(const k230_vision_config_t *cfg);
-esp_err_t settings_load_k230_vision(k230_vision_config_t *cfg);
 
 /** K230 左右/上下翻转状态（bit0 左右，bit1 上下）。 */
 esp_err_t settings_save_k230_flip(uint8_t flags);

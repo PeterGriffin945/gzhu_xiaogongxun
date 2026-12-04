@@ -15,24 +15,27 @@ R"rawliteral(<!DOCTYPE html>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 :root{--bg:#070a0f;--card:#101821;--line:#1e2c3a;--fg:#e6edf3;--dim:#8b9bb0;
 --acc:#38bdf8;--ok:#22c55e;--bad:#ef4444;--warn:#f59e0b}
+html{scroll-behavior:smooth}
 html,body{margin:0;background:radial-gradient(1200px 600px at 50% -10%,#12202e 0%,var(--bg) 60%);
 color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif}
 header{display:flex;align-items:center;justify-content:space-between;gap:12px;
-padding:14px 18px;border-bottom:1px solid var(--line);position:sticky;top:0;
-background:rgba(7,10,15,.86);backdrop-filter:blur(10px);z-index:5}
+height:50px;padding:0 18px;border-bottom:1px solid var(--line);position:sticky;top:0;
+background:rgba(7,10,15,.9);backdrop-filter:blur(10px);z-index:5}
 h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.02em}
 h1 small{color:var(--dim);font-weight:400;font-size:11px;margin-left:8px}
 .conn{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dim)}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--bad);box-shadow:0 0 8px var(--bad)}
 .dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
-main{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:12px;
-padding:12px;max-width:1440px;margin:0 auto;align-items:start}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px;
+padding:12px;max-width:1680px;margin:0 auto;align-items:start}
 .card{background:linear-gradient(180deg,#121b25,#0d141c);border:1px solid var(--line);
 border-radius:14px;padding:14px}
 h2{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);
 margin:0 0 12px;font-weight:600;display:flex;justify-content:space-between;align-items:center}
 h2 span{color:#4b6076;letter-spacing:0;text-transform:none;font-weight:400}
 .sensors{display:flex;gap:6px}
+.sensor-sides{display:flex;justify-content:space-between;font-size:10px;
+color:#5c6f84;margin:0 2px 3px;letter-spacing:.05em}
 .sensor{flex:1;text-align:center;min-width:0}
 .track{position:relative;height:140px;background:#0a121a;border-radius:8px;
 border:1px solid var(--line);overflow:hidden}
@@ -53,6 +56,8 @@ padding:10px 12px;font-size:13px;font-family:inherit;cursor:pointer;user-select:
 touch-action:none;transition:background .12s,border-color .12s,transform .05s}
 button:hover{border-color:#3a5570}
 button:active,button.active{background:var(--acc);color:#04121b;border-color:var(--acc);transform:scale(.97)}
+button:disabled{opacity:.38;cursor:not-allowed;filter:grayscale(.4)}
+button:disabled:active{transform:none}
 button.stop{background:#2a1416;border-color:#5a2229;color:#fca5a5}
 button.stop:active{background:var(--bad);color:#fff}
 button.ghost{background:transparent}
@@ -138,20 +143,120 @@ animation:pausepulse 1.2s ease-in-out infinite}
 .slot.current{border-color:var(--acc);color:var(--acc)}
 .c1{color:#f87171}.c2{color:#4ade80}.c3{color:#60a5fa}
 details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);margin-bottom:10px}
+
+/* ===== 调试总览 / 导航 / 日志 ===== */
+h1 small.brand-sub{margin-left:0}
+.topbars{position:sticky;top:50px;z-index:4;background:rgba(7,10,15,.94);
+backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.statusbar{display:flex;gap:7px;overflow-x:auto;padding:8px 12px;scrollbar-width:none}
+.statusbar::-webkit-scrollbar{display:none}
+.stile{flex:0 0 auto;min-width:92px;background:#0d151e;border:1px solid var(--line);
+border-radius:10px;padding:6px 9px;line-height:1.25}
+.stile span{display:block;font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:#5c6f84}
+.stile b{display:block;margin-top:2px;font-size:12px;font-weight:600;color:#cfe3f5;
+font-variant-numeric:tabular-nums;white-space:nowrap}
+.stile.ok b{color:var(--ok)} .stile.bad b{color:var(--bad)} .stile.warn b{color:var(--warn)}
+.nav{display:flex;gap:6px;overflow-x:auto;padding:0 12px 8px;scrollbar-width:none}
+.nav::-webkit-scrollbar{display:none}
+.nav a{flex:0 0 auto;font-size:11px;color:#9fdcff;text-decoration:none;padding:5px 10px;
+border:1px solid #1d5675;border-radius:999px;background:#0c2a3a;white-space:nowrap}
+.nav a:hover{background:#123a50}
+.nav a.on{background:var(--acc);color:#04121b;border-color:var(--acc);font-weight:600}
+section.card{scroll-margin-top:150px}
+.quickgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px}
+.quickgrid button{padding:12px 8px;font-size:13px}
+.help{margin-top:8px;border:1px dashed #1b2836;border-radius:9px;padding:6px 9px}
+.help summary{font-size:11px;color:#6d8199;cursor:pointer;margin:0}
+.help[open] summary{margin-bottom:6px}
+.help .hint{margin-top:4px}
+.card-sub{font-size:11px;color:#5c6f84;margin:-6px 0 10px;line-height:1.5}
+.logpanel{position:fixed;right:14px;bottom:14px;z-index:20;width:min(560px,calc(100vw - 28px));
+background:rgba(9,14,20,.97);border:1px solid #273a4c;border-radius:12px;
+box-shadow:0 12px 40px rgba(0,0,0,.55);backdrop-filter:blur(10px);overflow:hidden}
+.loghead{display:flex;align-items:center;gap:6px;padding:7px 10px;border-bottom:1px solid var(--line);
+font-size:11px;color:#8b9bb0}
+.loghead b{color:var(--acc);font-weight:600;margin-right:auto;letter-spacing:.06em}
+.loghead button{padding:3px 8px;font-size:11px;border-radius:7px}
+.logbody{max-height:30vh;overflow:auto;padding:5px 10px;font-family:ui-monospace,monospace;
+font-size:11px;line-height:1.6;color:#9fb2c7}
+.logbody .le{white-space:pre-wrap;word-break:break-all;border-bottom:1px solid rgba(30,44,58,.45);padding:2px 0}
+.logbody .le.ok{color:#86efac}.logbody .le.bad{color:#fca5a5}.logbody .le.warn{color:#fbbf24}
+.logbody .ts{color:#4b6076;margin-right:6px}
+.logpanel.collapsed .logbody{display:none}
+h2 .pill{font-size:10px;padding:2px 7px;border-radius:20px;background:#1a2836;color:#8b9bb0;
+letter-spacing:0;text-transform:none}
+@media(max-width:720px){
+  header{height:42px;padding:0 12px}
+  h1{font-size:14px} h1 small{display:none}
+  .topbars{top:42px}
+  .statusbar{padding:6px 8px}
+  .stile{min-width:82px;padding:5px 8px}
+  .nav{padding:0 8px 6px}
+  .logpanel{right:8px;bottom:8px;width:calc(100vw - 16px)}
+  .logbody{max-height:26vh}
+}
 </style>
 </head>
 <body>
 <header>
-  <h1>麦克纳姆轮调试台 <small>ESP32-S3 · ESP-IDF</small></h1>
-  <div class="conn"><span id="dot" class="dot"></span><span id="ip">未连接</span></div>
+  <div>
+    <h1>麦克纳姆轮调试台 <small class="brand-sub">ESP32-S3 · ESP-IDF</small></h1>
+  </div>
+  <div class="conn">
+    <span id="dot" class="dot"></span><span id="ip">未连接</span>
+  </div>
+  <button id="hdrEstop" class="stop" style="padding:7px 12px;font-size:12px;flex:none">■ 急停</button>
 </header>
+
+<div class="topbars">
+  <div class="statusbar">
+    <div class="stile" id="tileLink"><span>连接</span><b id="sbLink">--</b></div>
+    <div class="stile" id="tileMode"><span>底盘</span><b id="sbMode">--</b></div>
+    <div class="stile" id="tileEstop"><span>急停</span><b id="sbEstop">--</b></div>
+    <div class="stile" id="tileK230"><span>K230</span><b id="sbK230">--</b></div>
+    <div class="stile" id="tileComp"><span>比赛</span><b id="sbComp">--</b></div>
+    <div class="stile" id="tileZ"><span>升降 Z</span><b id="sbZ">--</b></div>
+    <div class="stile" id="tileLine"><span>循迹探头</span><b id="sbLine">--</b></div>
+    <div class="stile" id="tileOdom"><span>里程</span><b id="sbOdom">--</b></div>
+  </div>
+  <nav class="nav">
+    <a href="#card-comp">取料装盘</a>
+    <a href="#card-motion">运动控制</a>
+    <a href="#card-line">循迹 PID</a>
+    <a href="#card-servo">机械臂舵机</a>
+    <a href="#card-manual">手动调试</a>
+    <a href="#calibCard">标定流程</a>
+    <a href="#card-params">参数汇总</a>
+  </nav>
+</div>
 <main>
 
-  <section class="card" style="order:1">
+  <section class="card" id="card-quick" style="order:-10">
+    <h2>快捷调试 <span class="pill">常用动作直达</span></h2>
+    <div class="quickgrid">
+      <button data-target="estopBtn" class="stop">■ 急停</button>
+      <button data-target="estopClear" class="primary">✔ 解除急停</button>
+      <button data-target="mMan" class="primary">手动遥控</button>
+      <button data-target="mLine" class="primary">PID 循迹</button>
+      <button data-target="compExecute" class="primary">▶ 执行本站</button>
+      <button data-target="compResume" class="primary">跳过本站</button>
+      <button data-target="pickOnce" class="primary">⚡ 抓一个</button>
+      <button data-target="placeStart" class="primary">🧺 一键摆放</button>
+      <button data-target="debugVision">🔍 K230 识别</button>
+      <button data-target="odomReset" class="ghost">里程清零</button>
+    </div>
+    <div class="hint" style="margin-top:6px">
+      快捷按钮等同于点击对应卡片里的原按钮；置灰表示当前状态不允许该操作。
+      所有命令与错误都会写入右下角“调试日志”。
+    </div>
+  </section>
+
+  <section class="card" id="card-line" style="order:-7">
     <h2>循迹探头 &amp; PID 调参 <span id="seq">seq -</span></h2>
+    <div class="sensor-sides"><span id="sideL">左</span><span id="sideR">右</span></div>
     <div class="sensors" id="sensors"></div>
     <div class="row"><label>判定阈值</label><b class="mono" id="thv">4.00 V</b></div>
-    <input type="range" id="th" min="4.0" max="5.0" step="0.01" value="4.00">
+    <input type="range" id="th" min="0" max="5" step="0.01" value="4.00">
     <div class="switch"><span>黑线为高电平（极性反转）</span>
       <input type="checkbox" id="inv"></div>
     <div class="switch"><span>探头安装顺序反转（8 → 1）</span>
@@ -162,6 +267,7 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
     <div class="pidbox">
       <div class="row" style="margin:10px 0 6px">
         <span class="badge" id="pidLine">循迹 --</span>
+        <span class="badge" id="errside">居中</span>
         <span class="mono">err <b id="pidErr" style="color:var(--acc)">0.00</b></span>
         <span class="mono">ω <b id="pidW" style="color:var(--acc)">0.00</b></span>
       </div>
@@ -176,16 +282,30 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
       <div class="slider"><div class="top"><span>加速度（5 轴共用，微步/秒²）</span><b id="accv">19200 微步/秒²</b></div>
         <input type="range" id="acc" min="1600" max="40000" step="400" value="19200"></div>
       <div class="btnrow" style="margin-top:6px">
+        <button id="applyPid" class="primary">⚡ 应用 PID（立即生效）</button>
         <button id="saveTune" class="primary">💾 立即保存到 Flash</button>
       </div>
-      <div class="statusline" id="saveMsg" style="margin-top:6px;color:var(--ok)"></div>
-      <div class="hint">条形高度=电压(0~5V 满量程)，橙线=阈值；探头变红表示判定为黑线。编号 1 在最左、8 在最右。
-        阈值 4.00~5.00V（步进 0.01V）。Kp 过大会左右摆，先加 Kd 抑制；Ki 一般保持 0。
-        转向角速度有 6 rad/s² 斜率限制，避免猛打方向过冲。参数修改后约 2 秒自动保存，下次上电自动加载。</div>
+      <div class="statusline" id="pidMsg" style="margin-top:4px;color:var(--dim)"></div>
+      <div class="statusline" id="saveMsg" style="margin-top:2px;color:var(--ok)"></div>
+      <details class="help"><summary>参数说明 / 调参提示</summary>
+        <div class="hint">条形高度=电压(0~5V 满量程)，橙线=阈值；探头变红表示判定为黑线。
+          编号默认 1 在最左、8 在最右；勾选“探头安装顺序反转”后左右互换，
+          上方“左/右”会跟着变。<br>
+          误差 `err`：正值=黑线偏右（向右修正），负值=偏左（向左修正）；
+          中间徽标会直接显示偏左/偏右/居中。<br>
+          阈值 0.00~5.00V：取<b>黑线电压与白底电压之间</b>的中间值。
+          默认黑线为低电平，电压低于阈值变红；若白底也红=阈值偏高，
+          压黑线不红=阈值偏低，或勾选“黑线为高电平”。<br>
+          Kp 过大会左右摆，先加 Kd 抑制；Ki 一般保持 0。
+          拖动/松开滑块会立即下发；也可点“⚡ 应用 PID（立即生效）”手动重发。
+          <b>PID 只在“PID 循迹”模式下参与控制</b>；手动遥控模式参数会保存但不影响轮速。
+          若提示被拒绝，说明自动流程正在跑或急停锁存。
+          参数约 2 秒自动保存，下次上电自动加载。</div>
+      </details>
     </div>
   </section>
 
-  <section class="card">
+  <section class="card" id="card-motion" style="order:-8">
     <h2>运动控制 <span id="modebadge" class="badge">手动</span></h2>
     <div class="btnrow" style="margin-bottom:10px">
       <button id="estopBtn" class="stop" style="flex:1 1 100%;padding:13px;font-size:15px;font-weight:600">■ 急停（全部停止）</button>
@@ -235,7 +355,7 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
     <div class="wheels" id="wheels"></div>
   </section>
 
-  <section class="card">
+  <section class="card" id="card-servo" style="order:-6">
     <h2>机械臂舵机 <span id="srvbadge" class="badge">LU9685</span></h2>
     <div class="hint" style="margin-top:-2px">位置舵机按目标角度慢速缓动；
       <b>滑块只设定目标，点“确认运动”后才开始转动</b>，避免快速转动让车体晃动。</div>
@@ -270,14 +390,16 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
       </div>
     </div>
 
-    <div class="hint">
-      <b>CH0 底座 / CH8 夹爪</b>：滑块只设定目标，点“确认运动”后按绝对角度转动。<br>
-      记录张开/夹紧、闭爪零位、物料盘角度，都在下面的“标定流程”里完成。<br>
-      <b>慢速缓动</b>：底座每 30ms 转 1°（约 33°/s），夹爪保持快速响应。
-    </div>
+    <details class="help"><summary>舵机操作说明</summary>
+      <div class="hint">
+        <b>CH0 底座 / CH8 夹爪</b>：滑块只设定目标，点“确认运动”后按绝对角度转动。<br>
+        记录张开/夹紧、闭爪零位、物料盘角度，都在下面的“标定流程”里完成。<br>
+        <b>慢速缓动</b>：底座每 30ms 转 1°（约 33°/s），夹爪保持快速响应。
+      </div>
+    </details>
   </section>
 
-  <section class="card" style="order:-4">
+  <section class="card" id="card-comp" style="order:-9">
     <h2>取料装盘 <span id="compState" class="badge">MANUAL</span></h2>
     <div class="statusline" id="compInfo">等待状态…</div>
     <div class="statusline" id="compProgress" style="margin-top:2px;color:var(--acc)"></div>
@@ -291,43 +413,51 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
       <button id="pickTwo" class="primary" style="flex:1 1 0">⚡⚡ 一键抓取（两件）</button>
     </div>
     <div class="btnrow" style="margin:8px 0">
-      <button id="placeStart" class="primary" style="flex:1 1 100%">🧺 一键摆放物料（K230 自动对位）</button>
+      <button id="placeStart" class="primary" style="flex:1 1 100%">🧺 一键摆放 1 件（K230 对位）</button>
     </div>
     <div class="btnrow" style="margin:10px 0">
-      <button id="compStart" class="primary">▶ 启动取料装盘（3 个）</button>
+      <button id="compStart" class="primary">▶ 启动完整比赛（三趟）</button>
       <button id="compAbort" class="stop">■ 全局中止</button>
     </div>
-    <div class="statusline" style="color:var(--dim)">
-      一键抓取在 SOURCE_IDENTIFY（盲走后找不到物料时，先朝偶发 detected 方向
-      做 10mm 小步试探，再做左右 25mm / 前后 30mm 的四向十字微扫）和
-      SOURCE_ALIGN 阶段会驱动底盘，请保持周围安全；
-      若长时间停在 SOURCE_IDENTIFY，先看 K230 屏幕的 raw/pass 色块数。<br>
-      <b>两趟方案</b>：第一趟“一键抓取（两件）”从第 1 个物料前开始，
-      每抓完 1 个按下方“间距 mm”盲走一步（正数=前进 Vy&gt;0，即画面左侧方向），
-      抓满 2 个后结束；第二趟把车停到第 3 个物料前点“一键抓取（单个物料）”。<br>
-      装盘顺序固定为<b>最里侧 → 外侧</b>：第一趟 3 号槽（180°）→ 2 号槽（140°），
-      第二趟 1 号槽（≈102°），避免底座旋转碰到已放物料。<br>
-      <b>摆放</b>：点“一键摆放物料”后程序自动执行：
-      机械臂到 0°/工位上 → K230 识别圆环并视觉对位 → 按<b>角度从小到大</b>
-      从已装槽取料放到 0° 地面 → 保持 0°/工位上，向前盲走
-      <b>source_step_mm</b>（高级参数里的物料间间距）→ K230 再识别对位下一个圆环
-      → 取第二件摆放 → 机械臂回零位（90°）。中途不需要再点确认。
-    </div>
+    <details class="help"><summary>完整比赛 / 一键抓取 / 摆放流程说明</summary>
+      <div class="statusline" style="color:var(--dim)">
+        <b>完整比赛（三趟）</b>：点“启动完整比赛”后自动执行：
+        循迹到源站横线 → 盲走到第 1/2/3 个物料（第 n 趟距离 =
+        enter + (n-1)×step）→ 取 1 件装车 → 原路回线 → 循迹到靶站横线 →
+        盲走到第 1/2/3 个圆环 → K230 圆环对位 → 从托盘取料放到地面 →
+        收臂回线 → 下一趟；第三趟放完结束。每趟只取 1 件、放 1 件。<br>
+        取/放回线后先直行 <b>station_ignore_mm</b>（默认 300mm），忽略同区域
+        第 2、3 条横线，再恢复循迹。<br>
+        一键抓取在 SOURCE_IDENTIFY（盲走后找不到物料时，先朝偶发 detected 方向
+        做 10mm 小步试探，再做左右 25mm / 前后 30mm 的四向十字微扫）和
+        SOURCE_ALIGN 阶段会驱动底盘，请保持周围安全；
+        若长时间停在 SOURCE_IDENTIFY，先看 K230 屏幕的 raw/pass 色块数。<br>
+        <b>调试 · 两趟方案</b>：第一趟“一键抓取（两件）”从第 1 个物料前开始，
+        每抓完 1 个按下方“间距 mm”盲走一步（正数=前进 Vy&gt;0，即画面左侧方向），
+        抓满 2 个后结束；第二趟把车停到第 3 个物料前点“一键抓取（单个物料）”。<br>
+        装盘顺序固定为<b>最里侧 → 外侧</b>：第一趟 3 号槽（180°）→ 2 号槽（140°），
+        第二趟 1 号槽（≈102°），避免底座旋转碰到已放物料。<br>
+        <b>一键摆放（每次 1 件）</b>：点按钮后程序自动执行：
+        机械臂到 0°/工位上 → K230 识别圆环并视觉对位 →
+        从已装槽按<b>角度从小到大</b>取 1 件放到 0° 地面 →
+        收臂回零位（90° / Z 运输位）→ <b>自动切回 PID 循迹</b>。<br>
+        一次只放 1 件；托盘上还有料时，再点一次才会放下一件。
+      </div>
+    </details>
     <div class="flow">
       <span class="node">收臂</span><span class="arw">→</span>
-      <span class="node">循迹/盲走</span><span class="arw">→</span>
-      <span class="node">0°</span><span class="arw">→</span>
-      <span class="node">视觉</span><span class="arw">→</span>
-      <span class="node">工位下</span><span class="arw">→</span>
-      <span class="node">张开</span><span class="arw">→</span>
-      <span class="node">夹紧</span><span class="arw">→</span>
-      <span class="node">工位上</span><span class="arw">→</span>
-      <span class="node">盘 n</span><span class="arw">→</span>
-      <span class="node">工位中</span><span class="arw">→</span>
-      <span class="node">松开</span><span class="arw">→</span>
-      <span class="node">工位上</span><span class="arw">→</span>
-      <span class="node">90°</span><span class="arw">→</span>
-      <span class="node">下一料</span>
+      <span class="node">循迹到源站</span><span class="arw">→</span>
+      <span class="node">盲走物料</span><span class="arw">→</span>
+      <span class="node">视觉对位</span><span class="arw">→</span>
+      <span class="node">夹取装盘</span><span class="arw">→</span>
+      <span class="node">回线</span><span class="arw">→</span>
+      <span class="node">循迹到靶站</span><span class="arw">→</span>
+      <span class="node">盲走圆环</span><span class="arw">→</span>
+      <span class="node">视觉对位</span><span class="arw">→</span>
+      <span class="node">取盘料</span><span class="arw">→</span>
+      <span class="node">放地面</span><span class="arw">→</span>
+      <span class="node">收臂回线</span><span class="arw">→</span>
+      <span class="node">下一趟</span>
     </div>
     <div class="statusline" id="aimInfo" style="margin-top:8px;font-size:14px;color:var(--dim)">物料：未检测到</div>
     <div class="statusline" id="visionInfo" style="margin-top:6px">K230 等待状态…</div>
@@ -349,19 +479,29 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
     </details>
   </section>
 
-  <section class="card" id="calibCard" style="order:-3">
+  <section class="card" id="calibCard" style="order:-4">
     <h2>标定流程 <span id="calibPhase">逐项标定</span></h2>
     <div class="statusline" id="calibMsg" style="color:var(--acc)">
       Z 行填步数后点 ▲上升 / ▼下降（回车 = 上升，负数回车 = 下降）；
       舵机行填目标角度后回车或点“确认执行”。到位后点“确定保存”，
       标完点最下方“保存全部标定”。
     </div>
-    <div class="hint" style="margin-top:0">
-      按 1~14 的顺序走：填目标 → 回车或点“确认执行” → 到位 → 点“确定保存”。<br>
-      <b>同一个标签只需标定一次</b>：前面保存过的标签，后面再次出现时
-      （如“升回工位上”“松开夹爪”）只保留一个“执行到已标定值”按钮，不再重复填写/保存；
-      要修改就回到该标签第一次出现的那一步重新标定。
+    <details class="help"><summary>标定流程使用说明</summary>
+      <div class="hint" style="margin-top:0">
+        按 1~10 的顺序走：填目标 → 回车或点“确认执行” → 到位 → 点“确定保存”。<br>
+        <b>同一个标签只需标定一次</b>：前面保存过的标签，后面再次出现时
+        （如“升回工位上”“松开夹爪”）只保留一个“执行到已标定值”按钮，不再重复填写/保存；
+        要修改就回到该标签第一次出现的那一步重新标定。
+      </div>
+    </details>
+
+    <div class="btnrow" style="margin:2px 0 10px">
+      <button class="primary" data-goto-z="ztrans">⇧ 工位上</button>
+      <button class="primary" data-goto-z="zpick">⇩ 工位下</button>
+      <button class="primary" data-goto-z="ztray">⇩ 工位中</button>
+      <button class="primary" data-goto-z="zplace">⇩ 靶区放置</button>
     </div>
+    <div class="hint" style="margin-top:-4px">一键到已保存的 Z 工位；手动/标定不受软限位阻挡。</div>
 
     <div class="steps">
       <div class="step">
@@ -448,15 +588,17 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
       </div>
 
       <div class="step">
-        <div class="stitle"><b>7</b>转到物料盘 1 号</div>
+        <div class="stitle"><b>7</b>转到物料盘（唯一标定槽）</div>
         <div class="crow" data-row="tray0">
-          <span class="clbl">1 号角度</span>
+          <span class="clbl">物料盘角度</span>
           <b class="cval" data-cv="tray0">--</b>
           <input type="number" step="1" data-angle="tray0" placeholder="目标角度">
           <button class="primary" data-act="exec" data-p="tray0">确认执行</button>
           <button class="ghost" data-act="save" data-p="tray0">确定保存</button>
         </div>
-        <div class="hint" style="margin-top:2px">1 号槽（≈102°）留给第二趟的单个物料。</div>
+        <div class="hint" style="margin-top:2px">
+          三趟只用这一个槽位；按实车标定（示例 102°）。其余槽位仅保留给一键调试。
+        </div>
       </div>
 
       <div class="step">
@@ -489,56 +631,7 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
       </div>
 
       <div class="step">
-        <div class="stitle"><b>10</b>转到物料盘 2 号</div>
-        <div class="crow" data-row="tray1">
-          <span class="clbl">2 号角度</span>
-          <b class="cval" data-cv="tray1">--</b>
-          <input type="number" step="1" data-angle="tray1" placeholder="目标角度">
-          <button class="primary" data-act="exec" data-p="tray1">确认执行</button>
-          <button class="ghost" data-act="save" data-p="tray1">确定保存</button>
-        </div>
-        <div class="hint" style="margin-top:2px">2 号槽：第一趟的第 2 个物料。</div>
-      </div>
-
-      <div class="step">
-        <div class="stitle"><b>11</b>升回工位上</div>
-        <div class="crow" data-row="ztrans">
-          <span class="clbl">工位上 Z（点动）</span>
-          <b class="cval" data-cv="ztrans">--</b>
-          <input type="number" step="50" min="1" data-jog="ztrans" placeholder="步数" value="500">
-          <button class="primary" data-act="up" data-p="ztrans">▲ 上升</button>
-          <button class="primary" data-act="down" data-p="ztrans">▼ 下降</button>
-        </div>
-      </div>
-
-      <div class="step">
-        <div class="stitle"><b>12</b>转到物料盘 3 号</div>
-        <div class="crow" data-row="tray2">
-          <span class="clbl">3 号角度</span>
-          <b class="cval" data-cv="tray2">--</b>
-          <input type="number" step="1" data-angle="tray2" placeholder="目标角度">
-          <button class="primary" data-act="exec" data-p="tray2">确认执行</button>
-          <button class="ghost" data-act="save" data-p="tray2">确定保存</button>
-        </div>
-        <div class="hint" style="margin-top:2px">
-          3 号槽（最里侧 180°）：第一趟的第 1 个物料。<br>
-          ⚠ 盘位角度必须不同，且不能等于赛道取料位 0°。
-        </div>
-      </div>
-
-      <div class="step">
-        <div class="stitle"><b>13</b>升回工位上</div>
-        <div class="crow" data-row="ztrans">
-          <span class="clbl">工位上 Z（点动）</span>
-          <b class="cval" data-cv="ztrans">--</b>
-          <input type="number" step="50" min="1" data-jog="ztrans" placeholder="步数" value="500">
-          <button class="primary" data-act="up" data-p="ztrans">▲ 上升</button>
-          <button class="primary" data-act="down" data-p="ztrans">▼ 下降</button>
-        </div>
-      </div>
-
-      <div class="step">
-        <div class="stitle"><b>14</b>转回收臂位 90°</div>
+        <div class="stitle"><b>10</b>转回收臂位 90°</div>
         <div class="crow" data-row="bstow">
           <span class="clbl">收臂位角度</span>
           <b class="cval" data-cv="bstow">--</b>
@@ -550,18 +643,31 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
     </div>
 
     <div class="cgroup">
-      <div class="ctitle"><span>补充 · 盲走距离（巡线 → 第 1 个物料）</span></div>
+      <div class="ctitle"><span>补充 · 三趟盲走距离（源站 / 靶区）</span></div>
       <div class="grid2">
-        <label class="field">从巡线向右走多少 mm<input type="number" data-cfg="sside"></label>
-        <label class="field">向右走完后再往前走多少步（微步）<input type="number" data-cfg="sfwd"></label>
+        <label class="field">源站：向右走多少 mm<input type="number" data-cfg="sside"></label>
+        <label class="field">源站：向右后往前走多少 mm<input type="number" data-cfg="sfwd"></label>
+        <label class="field">源站第一件前进 mm（sside/sfwd 为 0 时用）<input type="number" data-cfg="senter"></label>
+        <label class="field">靶区第一件前进 mm<input type="number" data-cfg="tenter"></label>
+        <label class="field">靶区圆环间距 mm<input type="number" data-cfg="tstep"></label>
+        <label class="field">站点后盲走忽略 mm（默认 300，0=关闭）<input type="number" data-cfg="signore"></label>
+      </div>
+      <div class="btnrow" style="margin-top:6px">
+        <button id="srcBlindRun" class="primary" style="flex:1 1 100%">
+          ✔ 确认执行：向右 sside mm → 向前 sfwd mm
+        </button>
       </div>
       <div class="btnrow" style="margin-top:6px">
         <button id="distSave" class="primary" style="flex:1 1 100%">💾 保存盲走参数到 Flash</button>
       </div>
       <div class="hint" style="margin-top:2px">
-        以巡线停车点为起点：先向右（Vx&gt;0）走 <b>sside</b> mm，
-        再向前（Vy&gt;0）走 <b>sfwd</b> 微步（1/16 整步），然后进入 SOURCE_PREP。
-        两项都填 0 时回退使用旧的“横线→1 号物料”前进距离。
+        三趟第 n 趟（n=1/2/3）：<br>
+        源站 = 先向右 <b>sside</b> mm，再向前 <b>sfwd</b> mm；
+        若 sside/sfwd 都为 0，则用 <b>senter</b> 纯前进。
+        在此基础上，第 n 趟再往前加 <b>(n-1)×sstep</b>（sstep 在“高级参数”里填，正=前进；
+        本按钮也会一并保存 sstep）。<br>
+        靶区 = <b>tenter + (n-1)×tstep</b> mm（正=前进）。<br>
+        取/放完成后按对应距离原路退回横线，再继续循迹。
       </div>
     </div>
 
@@ -574,7 +680,7 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
         <label class="field">最低置信度<input type="number" data-cfg="minconf"></label>
         <label class="field">图像 X → 前后 ±1<input type="number" data-cfg="xsign"></label>
         <label class="field">图像 Y → 左右 ±1<input type="number" data-cfg="ysign"></label>
-        <label class="field">对位最大轮速 步/秒（硬限 700）<input type="number" data-cfg="asps"></label>
+        <label class="field">对位/盲走最大轮速 步/秒（视觉对位仍夹紧 700）<input type="number" data-cfg="asps"></label>
       </div>
       <div class="btnrow" style="margin-top:6px">
         <button id="reticleApply" class="primary" style="flex:1 1 100%">🎯 应用准星（实时，不确认标定）</button>
@@ -608,12 +714,13 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
         <label class="field">底座稳定 ms<input type="number" data-cfg="bms"></label>
         <label class="field">夹爪稳定 ms<input type="number" data-cfg="gms"></label>
         <label class="field">升降速度 步/秒<input type="number" data-cfg="lsps"></label>
+        <label class="field">靶区放置 Z（微步，需低于工位上）<input type="number" data-cfg="zplace"></label>
         <label class="field">横线最少黑探头<input type="number" data-cfg="sblack"></label>
         <label class="field">横线确认帧数<input type="number" data-cfg="sconfirm"></label>
         <label class="field">离站最多黑探头<input type="number" data-cfg="sclear"></label>
         <label class="field">正常线重装帧数<input type="number" data-cfg="srearm"></label>
         <label class="field">工位最小间隔 ms<input type="number" data-cfg="sinterval"></label>
-        <label class="field">物料间盲走间距 mm（两件抓；正=前进）<input type="number" data-cfg="sstep"></label>
+        <label class="field">三趟源站间距 mm（正=前进）<input type="number" data-cfg="sstep"></label>
       </div>
       <div class="btnrow" style="margin-top:6px">
         <button id="stepOdomZero" class="ghost">① 在 1 号物料处里程清零</button>
@@ -623,7 +730,7 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
         当前里程 Y：-- mm
       </div>
       <div class="hint" style="margin-top:2px">
-        上面两项用于标定 <b>source_step_mm</b>（两件抓物料间距）：
+        上面两项用于标定 <b>source_step_mm</b>（三趟源站间距）：
         1 号处①清零 → 手动到 2 号 → 点②记录里程 Y。也可直接手改输入框。
       </div>
       <div class="btnrow" style="margin-top:8px">
@@ -633,17 +740,19 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
 
     <button id="cfgSave" class="primary" style="width:100%;margin-top:12px">💾 保存全部标定</button>
 
-    <div class="hint">
-      <b>执行</b>：Z 行填步数后点 ▲上升 / ▼下降（输入框里按回车 = 上升，
-      填负数再回车 = 下降）；舵机行填目标角度，点“确认执行”或按回车。<br>
-      <b>确定保存</b>：到位后把当前角度/Z 位置写入这一项，立即写 Flash。<br>
-      Z 值单位是微步（16 微步 = 1 整步）；工位上为 0 时，向下动作都是负数。
-      “补充 · 盲走距离 / 视觉定位”和高级参数需要点“保存全部标定”确认
-      （盲走距离也可点本区内的“保存盲走参数到 Flash”）。
-    </div>
+    <details class="help"><summary>执行 / 保存规则</summary>
+      <div class="hint">
+        <b>执行</b>：Z 行填步数后点 ▲上升 / ▼下降（输入框里按回车 = 上升，
+        填负数再回车 = 下降）；舵机行填目标角度，点“确认执行”或按回车。<br>
+        <b>确定保存</b>：到位后把当前角度/Z 位置写入这一项，立即写 Flash。<br>
+        Z 值单位是微步（16 微步 = 1 整步）；工位上为 0 时，向下动作都是负数。
+        “补充 · 盲走距离 / 视觉定位”和高级参数需要点“保存全部标定”确认
+        （盲走距离也可点本区内的“保存盲走参数到 Flash”）。
+      </div>
+    </details>
   </section>
 
-  <section class="card" style="order:-2">
+  <section class="card" id="card-params" style="order:-3">
     <h2>参数汇总 <span id="paramState" class="badge">--</span></h2>
     <div class="statusline" style="color:var(--dim)">
       当前设备里已保存的标定值；下次改程序或烧录可直接照抄。
@@ -654,29 +763,25 @@ padding:10px;margin:8px 0;overflow:auto">等待状态…</pre>
     <button id="paramCopy" class="primary" style="width:100%">📋 复制全部参数</button>
 
     <div class="cgroup" style="margin-top:10px">
-      <div class="ctitle"><span>标定数组（自动生成 / 下次粘贴恢复）</span></div>
+      <div class="ctitle"><span>标定文本导入</span></div>
       <div class="hint" style="margin-top:0">
-        标定保存后这里会自动生成 JSON 数组。复制保存，下次烧录或换浏览器后
-        粘贴到下面点“应用数组”，即可恢复全部机械臂/舵机/视觉/距离标定并写入 NVS。
+        复制上方“参数汇总”的整段纯文本，粘贴到下面点“应用”，即可恢复
+        机械臂/舵机/视觉/距离标定并写入 NVS。<br>
+        文本就是 `z_ground_pick = -11000`、`tray_angles[0] = 102`、
+        `station.min_black = 6` 这种格式；带 # 的注释、当前位姿、位姿记录会自动忽略。
         Z 零点是上电后的物理位置，仍需按当次姿态重新设置。
       </div>
-      <textarea id="calibArray" readonly rows="4"
-        style="width:100%;background:#0a121a;color:#b7c6d6;border:1px solid var(--line);
-        border-radius:10px;padding:8px;font-size:11px;font-family:ui-monospace,monospace"></textarea>
-      <div class="btnrow" style="margin-top:6px">
-        <button id="calibArrayCopy" class="ghost" style="flex:1 1 100%">📋 复制标定数组</button>
-      </div>
-      <textarea id="calibArrayIn" rows="4" placeholder="粘贴之前复制的标定数组…"
+      <textarea id="calibArrayIn" rows="7" placeholder="粘贴上方“参数汇总”的整段文本…"
         style="width:100%;background:#0a121a;color:#e6edf3;border:1px solid var(--line);
         border-radius:10px;padding:8px;font-size:11px;font-family:ui-monospace,monospace"></textarea>
       <div class="btnrow" style="margin-top:6px">
-        <button id="calibArrayApply" class="primary" style="flex:1 1 100%">✔ 应用数组（确认 + 写入 NVS）</button>
+        <button id="calibArrayApply" class="primary" style="flex:1 1 100%">✔ 应用标定文本（确认 + 写入 NVS）</button>
       </div>
       <div class="statusline" id="calibArrayMsg" style="color:var(--acc)"></div>
     </div>
   </section>
 
-  <section class="card" style="order:-1">
+  <section class="card" id="card-manual" style="order:-5">
     <h2>手动调试 / 位姿记录 <span class="badge">手动</span></h2>
     <div class="statusline" id="poseNowLine" style="color:var(--dim)">
       当前：底座 --° · 夹爪 --° · Z -- 步
@@ -704,6 +809,12 @@ padding:10px;margin:8px 0;overflow:auto">等待状态…</pre>
           ⏮ 一键回零（底座 90° / Z 最高）
         </button>
       </div>
+      <div class="btnrow" style="margin-top:6px">
+        <button class="ghost" data-goto-z="ztrans">⇧ 工位上</button>
+        <button class="ghost" data-goto-z="zpick">⇩ 工位下</button>
+        <button class="ghost" data-goto-z="ztray">⇩ 工位中</button>
+        <button class="ghost" data-goto-z="zplace">⇩ 靶区</button>
+      </div>
     </div>
     <div class="cgroup">
       <div class="ctitle"><span>位姿记录</span></div>
@@ -721,11 +832,70 @@ padding:10px;margin:8px 0;overflow:auto">等待状态…</pre>
   </section>
 
 </main>
+
+<div class="logpanel collapsed" id="logPanel">
+  <div class="loghead">
+    <b>调试日志</b>
+    <span id="logCount" style="color:#4b6076">0</span>
+    <button id="logToggle" class="ghost">展开</button>
+    <button id="logClear" class="ghost">清空</button>
+  </div>
+  <div class="logbody" id="logBody"></div>
+</div>
+
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
 const S = { move: null, lift: null, dragging: null, polling: false, status: null,
-  compPolling: false, comp: null, cfgEditing: false };
+  compPolling: false, comp: null, cfgEditing: false, netOk: null };
+
+/* ---- 调试日志：所有命令与错误集中到右下角面板 ---- */
+const LOG_MAX = 200;
+const logThrottle = new Map();
+function logMsg(text, kind, key) {
+  const body = $("logBody");
+  if (!body) return;
+  if (key) {
+    const now = Date.now();
+    if (now - (logThrottle.get(key) || 0) < 1500) return;
+    logThrottle.set(key, now);
+    if (logThrottle.size > 200) logThrottle.clear();
+  }
+  const t = new Date();
+  const p = n => String(n).padStart(2, "0");
+  const el = document.createElement("div");
+  el.className = "le " + (kind || "");
+  const ts = document.createElement("span");
+  ts.className = "ts";
+  ts.textContent = `${p(t.getHours())}:${p(t.getMinutes())}:${p(t.getSeconds())}`;
+  el.appendChild(ts);
+  el.appendChild(document.createTextNode(text));
+  body.prepend(el);
+  while (body.children.length > LOG_MAX) body.lastChild.remove();
+  $("logCount").textContent = body.children.length;
+}
+function shortUrl(url) {
+  let s = url;
+  try { s = decodeURIComponent(url); } catch (e) {}
+  s = s.replace(/^\//, "").replace(/^api\//, "");
+  return s.length > 140 ? s.slice(0, 140) + "…" : s;
+}
+/* 高频遥测命令不逐条写日志，避免滑块拖动刷屏；准星微调仅在最终保存时记录 */
+function quietApi(url) {
+  if (url.includes("cmd=reticle")) return !url.includes("save=1");
+  return url.startsWith("/api/move?") || url.startsWith("/api/lift?") ||
+         url.startsWith("/speed?") || url.startsWith("/api/status") ||
+         url.includes("kp=");
+}
+$("logToggle").onclick = () => {
+  const p = $("logPanel");
+  p.classList.toggle("collapsed");
+  $("logToggle").textContent = p.classList.contains("collapsed") ? "展开" : "收起";
+};
+$("logClear").onclick = () => {
+  $("logBody").innerHTML = "";
+  $("logCount").textContent = "0";
+};
 
 async function api(url) {
   try {
@@ -733,12 +903,67 @@ async function api(url) {
     const j = await r.json();
     if (!r.ok || j.ok === 0) {
       $("compMsg").textContent = j.msg || ("HTTP " + r.status);
+      const quiet = quietApi(url);
+      logMsg("✗ " + shortUrl(url) +
+             (j.msg ? " — " + j.msg : " — HTTP " + r.status),
+             quiet ? "warn" : "bad",
+             quiet ? "err:" + url.split("?")[0] : undefined);
+    } else if (!quietApi(url)) {
+      logMsg("✓ " + shortUrl(url), "ok");
     }
     return j;
   } catch (e) {
     $("compMsg").textContent = "请求失败：" + e.message;
+    logMsg("✗ " + shortUrl(url) + " — " + e.message, "bad");
     return { ok: 0, msg: e.message };
   }
+}
+
+/* 快捷调试按钮：等同于点击原卡片里的按钮，并跟随其禁用状态 */
+document.querySelectorAll(".quickgrid [data-target]").forEach(b => {
+  b.onclick = () => {
+    const t = $(b.dataset.target);
+    if (!t) return;
+    if (t.disabled || t.style.display === "none") {
+      logMsg("当前不可用：" + b.textContent.trim(), "warn");
+      return;
+    }
+    t.click();
+  };
+});
+function syncQuick() {
+  document.querySelectorAll(".quickgrid [data-target]").forEach(b => {
+    const t = $(b.dataset.target);
+    if (t) b.disabled = !!t.disabled || t.style.display === "none";
+  });
+}
+$("hdrEstop").onclick = () => {
+  const t = $("estopBtn").disabled ? $("estopClear") : $("estopBtn");
+  if (!t.disabled) t.click();
+};
+
+/* 顶部状态条 */
+function setTile(id, text, kind) {
+  const t = $(id);
+  if (!t) return;
+  const b = t.querySelector("b");
+  if (b) b.textContent = text;
+  t.className = "stile" + (kind ? " " + kind : "");
+}
+
+/* 分区导航高亮 */
+const navLinks = Array.from(document.querySelectorAll(".nav a"));
+if ("IntersectionObserver" in window) {
+  const io = new IntersectionObserver(entries => {
+    entries.forEach(e => {
+      const link = navLinks.find(a => a.getAttribute("href") === "#" + e.target.id);
+      if (link) link.classList.toggle("on", e.isIntersecting);
+    });
+  }, { rootMargin: "-160px 0px -55% 0px", threshold: 0 });
+  navLinks.forEach(a => {
+    const el = document.querySelector(a.getAttribute("href"));
+    if (el) io.observe(el);
+  });
 }
 function stopMove() {
   if (S.move) {
@@ -913,16 +1138,24 @@ const pidMap = [
 const pidPending = {};
 let pidTimer = null;
 
-function sendPidNow() {
+async function sendPidNow() {
   clearTimeout(pidTimer);
   const v = {
     kp: +$("kp").value, ki: +$("ki").value, kd: +$("kd").value,
     om: +$("om").value, acc: +$("acc").value
   };
-  api(`/api/line?kp=${v.kp}&ki=${v.ki}&kd=${v.kd}&om=${v.om}&accel=${v.acc}`);
+  const j = await api(`/api/line?kp=${v.kp}&ki=${v.ki}&kd=${v.kd}&om=${v.om}&accel=${v.acc}`);
+  const inLineMode = S.status && S.status.mode === 1;
+  $("pidMsg").textContent = j.ok
+    ? (inLineMode
+        ? `已立即应用：Kp=${v.kp.toFixed(2)} Ki=${v.ki.toFixed(2)} ` +
+          `Kd=${v.kd.toFixed(2)} ω=${v.om.toFixed(1)} acc=${v.acc}`
+        : "参数已下发；当前不是 PID 循迹模式，点“PID 循迹”后生效")
+    : (j.msg || "PID 应用被拒绝（自动流程运行中或急停锁存）");
   /* 记录本次下发的值，防止 50ms 轮询用旧值把滑块弹回去后再把旧值发出去 */
   const until = performance.now() + 1500;
   for (const k of Object.keys(v)) pidPending[k] = { v: v[k], until };
+  return j;
 }
 function sendPidSoon() {
   clearTimeout(pidTimer);
@@ -949,6 +1182,7 @@ pidMap.forEach(([id, lab, dec, unit]) => {
   el.addEventListener("change", () => { S.dragging = null; sendPidNow(); });
 });
 
+$("applyPid").onclick = () => { sendPidNow(); };
 $("saveTune").onclick = async () => {
   const j = await api("/settings?save=1");
   $("saveMsg").textContent = j.ok ? "已保存到 Flash，下次上电自动加载"
@@ -967,9 +1201,16 @@ for (let i = 0; i < 8; i++) {
   bars.push({ el: d, fill: d.querySelector(".fill"), mark: d.querySelector(".mark"), val: d.querySelector(".val") });
 }
 
-function setConn(ok, ip) {
+function setConn(ok, ip, ms) {
   $("dot").className = "dot" + (ok ? " on" : "");
   $("ip").textContent = ok ? ip : "未连接";
+  setTile("tileLink",
+          ok ? ((ip || "--") + (ms !== undefined ? " · " + ms + "ms" : "")) : "离线",
+          ok ? "ok" : "bad");
+  if (S.netOk !== ok) {
+    S.netOk = ok;
+    logMsg(ok ? "已连接：" + (ip || "--") : "连接断开", ok ? "ok" : "bad");
+  }
 }
 
 function render(j) {
@@ -1025,6 +1266,21 @@ function render(j) {
   $("pidLine").textContent = j.mode === 1 ? (j.ls ? "在线" : "未检测到线") : "未启用";
   $("pidLine").className = "badge " + (j.mode === 1 ? (j.ls ? "ok" : "bad") : "");
 
+  /* 左右边提示：reverse 勾选时探头物理顺序 8→1，左右互换 */
+  $("sideL").textContent = j.rev ? "右" : "左";
+  $("sideR").textContent = j.rev ? "左" : "右";
+  const lineErr = Number(j.err);
+  const centered = !Number.isFinite(lineErr) || Math.abs(lineErr) < 0.05;
+  if (j.mode !== 1) {
+    $("errside").textContent = "未启用";
+    $("errside").className = "badge";
+  } else {
+    $("errside").textContent = centered
+      ? "居中"
+      : (lineErr > 0 ? "偏右 · 右转修正" : "偏左 · 左转修正");
+    $("errside").className = "badge " + (centered ? "ok" : "warn");
+  }
+
   if (!srvPending[0] && S.dragging !== "s0") {
     $("s0").value = j.srv[0]; $("a0").textContent = j.srv[0] + "°";
   }
@@ -1041,17 +1297,30 @@ function render(j) {
     wh += `<div class="wheel">M${i + 1} ${names[i]}<b>${j.ws[i]}</b></div>`;
   }
   $("wheels").innerHTML = wh;
+
+  /* 顶部总览 */
+  const blackCount = (j.b || []).reduce((n, v) => n + (v ? 1 : 0), 0);
+  setTile("tileMode", modeName, j.mode ? "ok" : "");
+  setTile("tileEstop", j.estop ? "锁存" : "正常", j.estop ? "bad" : "ok");
+  setTile("tileLine", `${blackCount}/8 黑` +
+          (j.mode === 1 ? (j.ls ? " · 在线" : " · 丢线") : ""),
+          j.mode === 1 ? (j.ls ? "ok" : "warn") : "");
+  setTile("tileZ", `${j.zpos} 步`, j.zmove ? "warn" : "");
+  $("hdrEstop").textContent = j.estop ? "✔ 解除急停" : "■ 急停";
+  $("hdrEstop").className = j.estop ? "primary" : "stop";
+  syncQuick();
 }
 
 async function poll() {
   if (S.polling) return;
   S.polling = true;
+  const t0 = performance.now();
   try {
     const r = await fetch("/api/status", { cache: "no-store" });
     if (!r.ok) throw new Error("http " + r.status);
     const j = await r.json();
     render(j);
-    setConn(true, j.ip);
+    setConn(true, j.ip, Math.round(performance.now() - t0));
   } catch (e) {
     setConn(false);
   } finally {
@@ -1082,16 +1351,10 @@ $("applyCalib").onclick = async () => {
   await pollComp();
 };
 $("compStart").onclick = () => {
-  const c = (S.comp && S.comp.cfg) || {};
-  if (c.zpick !== undefined && c.ztrans !== undefined &&
-      (c.zpick >= c.ztrans || c.ztray >= c.ztrans)) {
-    $("compMsg").textContent =
-      "工位下/工位中没有低于工位上（zpick/ztray >= ztrans），请重新标定";
-    return;
-  }
-  if (window.confirm("已确认机械周围安全、全部初始化与标定完成？")) {
-    compCommand("/api/competition/cmd?cmd=start", "比赛流程已启动");
-  }
+  /* 点了就跑：固件会自动开 EN、清残留动作，不再做启动前检查/二次确认 */
+  const debugFlow = !!(S.comp && S.comp.dmode);
+  compCommand("/api/competition/cmd?cmd=start",
+              debugFlow ? "旧逐站调试流程已启动" : "三趟比赛已启动");
 };
 /* 一键抓取（单件 / 两件）只检查 K230；EN 由固件自动打开，
    不再要求标定确认 / Z 零点 / 执行器静止。 */
@@ -1132,7 +1395,7 @@ $("pickTwo").onclick = () => {
 };
 $("placeStart").onclick = () => {
   compCommand("/api/competition/cmd?cmd=place_start",
-              "摆放已启动：机械臂直接执行取料摆放");
+              "一键摆放 1 件已启动：放完收臂并切回 PID 循迹");
 };
 $("compAbort").onclick = () => compCommand("/api/stop", "已全局中止，请重新初始化");
 $("compResume").onclick = () => {
@@ -1518,7 +1781,7 @@ $("stepRecord").onclick = async () => {
   if (j.ok) {
     const el = document.querySelector('[data-cfg="sstep"]');
     if (el) el.value = j.sstep;
-    calibSay(`已记录抓取间距 source_step_mm = ${j.sstep} mm（已写入 Flash）`);
+    calibSay(`已记录三趟源站间距 source_step_mm = ${j.sstep} mm（已写入 Flash）`);
     S.cfgEditing = false;
     await pollComp();
   } else {
@@ -1527,20 +1790,78 @@ $("stepRecord").onclick = async () => {
 };
 /* 盲走距离：巡线后先向右 mm，再向前微步；单独保存到 Flash */
 $("distSave").onclick = async () => {
-  const ssideEl = document.querySelector('[data-cfg="sside"]');
-  const sfwdEl = document.querySelector('[data-cfg="sfwd"]');
-  if (!ssideEl || !sfwdEl) return;
-  const sside = ssideEl.value === "" ? "0" : ssideEl.value;
-  const sfwd = sfwdEl.value === "" ? "0" : sfwdEl.value;
-  const params = new URLSearchParams({ sside, sfwd, confirm: "1" });
+  const params = new URLSearchParams({ confirm: "1" });
+  const read = k => {
+    const el = document.querySelector(`[data-cfg="${k}"]`);
+    return el ? el.value.trim() : "";
+  };
+  params.set("sside", read("sside") === "" ? "0" : read("sside"));
+  params.set("sfwd", read("sfwd") === "" ? "0" : read("sfwd"));
+  /* senter/tenter/tstep/sstep 为空时保留设备原值；tstep/sstep=0 会被固件拒绝 */
+  for (const k of ["senter", "tenter", "tstep", "sstep", "signore"]) {
+    const v = read(k);
+    if (v !== "") params.set(k, v);
+  }
   const j = await api("/api/competition/config?" + params.toString());
   calibSay(j.ok
-    ? `盲走参数已保存：向右 ${sside} mm，前进 ${sfwd} 微步`
+    ? `盲走参数已保存：sside=${read("sside") || 0} mm，sfwd=${read("sfwd") || 0} mm，` +
+      `senter=${read("senter") || "-"}，sstep=${read("sstep") || "-"}，` +
+      `tenter=${read("tenter") || "-"}，tstep=${read("tstep") || "-"}`
     : (j.msg || "保存失败"));
   if (j.ok) {
     S.cfgEditing = false;
     await pollComp();
   }
+};
+
+/* 源站盲走手动测试：确认后先右、再前；每段等平移完成。 */
+async function translateWait(dx, dy) {
+  const j = await api(`/api/translate?dx=${dx}&dy=${dy}`);
+  if (!j.ok) return j;
+  const t0 = performance.now();
+  while (performance.now() - t0 < 15000) {
+    await sleep(100);
+    const s = await api("/api/status");
+    if (!s.tmoving) return { ok: 1 };
+  }
+  return { ok: 0, msg: "平移超时" };
+}
+$("srcBlindRun").onclick = async () => {
+  const read = k => {
+    const el = document.querySelector(`[data-cfg="${k}"]`);
+    return el ? Number(el.value) : NaN;
+  };
+  const right = read("sside"), forward = read("sfwd");
+  const say = t => { $("calibMsg").textContent = t; $("compMsg").textContent = t; };
+  if (!Number.isFinite(right) || !Number.isFinite(forward)) {
+    say("请输入有效的向右/向前 mm");
+    return;
+  }
+  if (right === 0 && forward === 0) {
+    say("向右和向前都为 0，没有可执行的距离");
+    return;
+  }
+  if (!window.confirm(`将向右 ${right} mm，再向前 ${forward} mm。确认执行？`)) return;
+  /* 先保存，保证自动流程用的也是这组距离 */
+  const params = new URLSearchParams({
+    sside: String(right), sfwd: String(forward), confirm: "1",
+  });
+  const saved = await api("/api/competition/config?" + params.toString());
+  if (!saved.ok) {
+    say(saved.msg || "保存盲走参数失败");
+    return;
+  }
+  if (right !== 0) {
+    const r = await translateWait(right, 0);
+    if (!r.ok) { say(r.msg || "向右平移失败"); return; }
+  }
+  if (forward !== 0) {
+    const r = await translateWait(0, forward);
+    if (!r.ok) { say(r.msg || "向前平移失败"); return; }
+  }
+  say(`已执行：向右 ${right} mm → 向前 ${forward} mm`);
+  S.cfgEditing = false;
+  await pollComp();
 };
 
 /* 回车：舵机行 = 确认执行；Z 行 = 正数上升、负数下降 */
@@ -1647,7 +1968,7 @@ async function gotoPose(p) {
   const baseWait = Math.abs(p.base - baseCur) * 35 + 700;
   const dz = p.z - cur;
   if (dz > 0) {
-    const r = await api(`/api/lift_step?steps=${dz}`);
+    const r = await api(`/api/lift_to?z=${p.z}`);
     if (!r.ok || !await waitLift(p.z)) {
       $("compMsg").textContent = "前往失败：Z 未升到位，未转底座";
       return;
@@ -1657,7 +1978,7 @@ async function gotoPose(p) {
   } else {
     await api(`/api/servo?ch=0&a=${p.base}`);
     await sleep(baseWait);
-    if (dz < 0) await api(`/api/lift_step?steps=${dz}`);
+    if (dz < 0) await api(`/api/lift_to?z=${p.z}`);
   }
   await api(`/api/servo?ch=8&a=${p.grip}`);
   $("compMsg").textContent = `已前往位姿：${p.label}`;
@@ -1731,7 +2052,7 @@ $("poseZero").onclick = async () => {
   const target = cfg.ztrans !== undefined ? cfg.ztrans : 0;
   const cur = Math.round((S.comp && S.comp.zpos) || 0);
   if (cur !== target) {
-    const r = await api(`/api/lift_step?steps=${target - cur}`);
+    const r = await api(`/api/lift_to?z=${target}`);
     if (!r.ok || !await waitLift(target)) {
       $("compMsg").textContent = "回零失败：Z 未到最高点，未转底座（检查升降 EN/限位）";
       return;
@@ -1748,6 +2069,43 @@ $("poseZero").onclick = async () => {
 };
 renderPoses();
 
+/* 一键到已保存的 Z 工位（手动/标定不受软限位阻挡） */
+const Z_GOTO_LABELS = {
+  ztrans: "工位上", zpick: "工位下", ztray: "工位中", zplace: "靶区放置",
+};
+async function gotoZ(key) {
+  const cfg = (S.comp && S.comp.cfg) || {};
+  const say = t => { $("compMsg").textContent = t; $("calibMsg").textContent = t; };
+  if (cfg[key] === undefined) {
+    say("该工位尚未标定");
+    return;
+  }
+  const target = Math.round(cfg[key]);
+  const cur = Math.round((S.comp && S.comp.zpos) || 0);
+  const label = Z_GOTO_LABELS[key] || key;
+  /* 工位下/中必须低于工位上；否则就是标定值录错了，不要盲目“往上跑”。
+     靶区放置允许等于工位上，但不能高于。 */
+  if (cfg.ztrans !== undefined) {
+    if ((key === "zpick" || key === "ztray") && target >= cfg.ztrans) {
+      say(`${label} Z=${target} 没有低于工位上 ${cfg.ztrans}，` +
+          `请先到该工位重新“确定保存”`);
+      return;
+    }
+    if (key === "zplace" && target > cfg.ztrans) {
+      say(`靶区放置 Z=${target} 高于工位上 ${cfg.ztrans}，请重新标定`);
+      return;
+    }
+  }
+  /* 发送绝对目标 Z：固件按“实际当前位置”算差值，避免网页旧 zpos 导致方向错 */
+  const j = await api(`/api/lift_to?z=${target}`);
+  say(j.ok
+    ? `正在前往${label}：目标 ${target} 步（当前 ${cur}）`
+    : (j.msg || "升降命令失败"));
+}
+document.querySelectorAll("[data-goto-z]").forEach(b => {
+  b.onclick = () => gotoZ(b.dataset.gotoZ);
+});
+
 /* 参数汇总：把当前已保存的标定值列成可直接照抄的文本 */
 function renderParams(j) {
   const c = j.cfg || {};
@@ -1757,23 +2115,25 @@ function renderParams(j) {
     `z_transport    = ${v("ztrans")}    # 工位上`,
     `z_ground_pick  = ${v("zpick")}     # 工位下`,
     `z_tray         = ${v("ztray")}     # 工位中`,
+    `z_ground_place = ${v("zplace")}    # 靶区放置`,
     `z_min          = ${v("zmin")}`,
     `z_max          = ${v("zmax")}`,
     "",
     `base_pick      = ${v("bpick")}     # 赛道取料位 0°`,
     `base_stow      = ${v("bstow")}     # 收臂位 90°`,
-    `tray_angles[0] = ${v("tray0")}     # 物料盘 1 号`,
-    `tray_angles[1] = ${v("tray1")}     # 物料盘 2 号`,
-    `tray_angles[2] = ${v("tray2")}     # 物料盘 3 号`,
+    `tray_angles[0] = ${v("tray0")}     # 物料盘唯一标定槽（三趟只用它）`,
     "",
     `gripper_open    = ${v("gopen")}    # 夹爪张开`,
     `gripper_closed  = ${v("gclose")}   # 夹爪夹紧`,
     `gripper_min_deg = ${v("gzmin")}    # 闭爪零位`,
     "",
     `source_side_mm = ${v("sside")}   # 巡线后向右 mm`,
-    `source_forward_steps = ${v("sfwd")}  # 向右后前进微步（1/16 整步）`,
-    `source_step_mm  = ${v("sstep")}    # 物料间盲走间距 mm（正=前进）`,
-    `source_enter_mm = ${v("senter")}   # 旧值：两项为 0 时的回退前进 mm`,
+    `source_forward_mm = ${v("sfwd")}  # 向右后前进 mm`,
+    `source_step_mm  = ${v("sstep")}    # 三趟源站间距 mm（正=前进）`,
+    `source_enter_mm = ${v("senter")}   # 源站第一件前进 mm（sside/sfwd 为 0 时用）`,
+    `target_enter_mm = ${v("tenter")}   # 靶区第一件前进 mm`,
+    `target_step_mm  = ${v("tstep")}    # 靶区圆环间距 mm`,
+    `station_ignore_mm = ${v("signore")} # 回线后直行忽略横线 mm`,
     "",
     `material_target_cx = ${v("mcx")}  material_target_cy = ${v("mcy")}`,
     `vision_tolerance_px = ${v("tol")}  vision_min_confidence = ${v("minconf")}`,
@@ -1825,56 +2185,84 @@ $("paramCopy").onclick = async () => {
   }
 };
 
-/* ---- 标定数组：复制保存 / 下次粘贴恢复 ---- */
-async function copyPlainText(text) {
-  if (navigator.clipboard && window.isSecureContext) {
-    await navigator.clipboard.writeText(text);
-    return;
-  }
-  const ta = document.createElement("textarea");
-  ta.value = text;
-  ta.style.position = "fixed";
-  ta.style.opacity = "0";
-  document.body.appendChild(ta);
-  ta.select();
-  document.execCommand("copy");
-  ta.remove();
-}
-$("calibArrayCopy").onclick = async () => {
-  const text = $("calibArray").value.trim();
-  if (!text) {
-    $("calibArrayMsg").textContent = "数组尚未生成（等待状态刷新）";
-    return;
-  }
-  try {
-    await copyPlainText(text);
-    $("calibArrayMsg").textContent = "已复制标定数组，请妥善保存";
-    $("calibArrayCopy").textContent = "✔ 已复制";
-    setTimeout(() => { $("calibArrayCopy").textContent = "📋 复制标定数组"; }, 1500);
-  } catch (e) {
-    $("calibArrayMsg").textContent = "复制失败，请手动选择文本框内容";
-  }
+/* 参数汇总文本（key = value，带 # 注释/中文）→ cfg 键；兼容直接复制粘贴。 */
+const DUMP_KEYS = {
+  z_transport: "ztrans", z_ground_pick: "zpick", z_tray: "ztray",
+  z_ground_place: "zplace", z_min: "zmin", z_max: "zmax",
+  base_pick: "bpick", base_stow: "bstow", base_tray: "btray", base_place: "bplace",
+  gripper_open: "gopen", gripper_closed: "gclose", gripper_min_deg: "gzmin",
+  source_side_mm: "sside", source_forward_mm: "sfwd",
+  source_step_mm: "sstep", source_enter_mm: "senter", source_exit_mm: "sexit",
+  target_enter_mm: "tenter", target_step_mm: "tstep",
+  station_ignore_mm: "signore",
+  material_target_cx: "mcx", material_target_cy: "mcy",
+  ring_target_cx: "rcx", ring_target_cy: "rcy",
+  vision_tolerance_px: "tol", vision_min_confidence: "minconf",
+  vision_x_sign: "xsign", vision_y_sign: "ysign",
+  align_speed_sps: "asps", align_nudge_mm: "nudge", max_align_iterations: "maxiter",
+  base_settle_ms: "bms", gripper_settle_ms: "gms", lift_speed_sps: "lsps",
+  "station.min_black": "sblack", "station.confirm_frames": "sconfirm",
+  "station.clear_max_black": "sclear", "station.rearm_frames": "srearm",
+  "station.min_interval_ms": "sinterval",
+  /* 参数汇总里同一行后半段会省略 station. 前缀，这里一并兼容 */
+  min_black: "sblack", confirm_frames: "sconfirm", clear_max_black: "sclear",
+  rearm_frames: "srearm", min_interval_ms: "sinterval",
+  tray_speed_angle: "tspeed", tray_index_ms: "tms", tray_soft_ms: "tsoft",
+  tray_vision_speed: "tvspd", tray_vision_ms60: "tvms60",
+  tray_vision_step_ms: "tvstepms", tray_vision_enable: "tvis",
+  tray_target_cx: "tcx", tray_target_cy: "tcy", tray_tolerance_px: "ttol",
+  tray_step_ms: "tstepms", tray_max_steps: "tmax", tray_dir_sign: "tdir",
 };
+function parseParamDump(text) {
+  const cfg = {};
+  const re = /([A-Za-z_][A-Za-z0-9_.]*)\s*(?:\[(\d+)\])?\s*=\s*(-?\d+(?:\.\d+)?)/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const name = m[1];
+    const idx = m[2];
+    const value = Number(m[3]);
+    if (!Number.isFinite(value)) continue;
+    let key = null;
+    /* 兼容旧参数文本：source_forward_steps 是微步，换算成 mm
+       （3200 微步/圈 ÷ π×80mm ≈ 12.732 微步/mm） */
+    if (name === "source_forward_steps") {
+      cfg.sfwd = Math.round(value / 12.732);
+      continue;
+    }
+    if (name === "tray_angles" && idx !== undefined) {
+      key = "tray" + idx;
+    } else if (Object.prototype.hasOwnProperty.call(DUMP_KEYS, name)) {
+      key = DUMP_KEYS[name];
+    }
+    if (key) cfg[key] = value;
+  }
+  return Object.keys(cfg).length ? { cfg } : null;
+}
+
 $("calibArrayApply").onclick = async () => {
   if (S.comp && S.comp.running) {
-    $("calibArrayMsg").textContent = "自动流程运行中，不能应用标定数组";
+    $("calibArrayMsg").textContent = "自动流程运行中，不能应用标定文本";
     return;
   }
   const raw = $("calibArrayIn").value.trim();
   if (!raw) {
-    $("calibArrayMsg").textContent = "请先粘贴标定数组";
+    $("calibArrayMsg").textContent = "请先粘贴上方“参数汇总”的文本";
     return;
   }
-  let parsed;
+  let parsed = null;
   try {
     parsed = JSON.parse(raw);
   } catch (e) {
-    $("calibArrayMsg").textContent = "格式错误：需要 JSON 数组";
+    parsed = parseParamDump(raw);
+  }
+  if (!parsed) {
+    $("calibArrayMsg").textContent =
+      "无法识别：请粘贴上方“参数汇总”的整段文本（key = value）";
     return;
   }
   const cfg = (parsed && parsed.cfg) ? parsed.cfg : parsed;
   if (!cfg || typeof cfg !== "object") {
-    $("calibArrayMsg").textContent = "数组缺少 cfg 对象";
+    $("calibArrayMsg").textContent = "文本里没有识别到配置";
     return;
   }
   const allowed = new Set(Object.keys((S.comp && S.comp.cfg) || {}));
@@ -1892,10 +2280,10 @@ $("calibArrayApply").onclick = async () => {
     }
   });
   if (!count) {
-    $("calibArrayMsg").textContent = "数组里没有可用的数值字段";
+    $("calibArrayMsg").textContent = "文本里没有可用的数值字段";
     return;
   }
-  $("calibArrayMsg").textContent = "正在应用标定数组…";
+  $("calibArrayMsg").textContent = "正在应用标定文本…";
   let j = await api("/api/competition/config?" + params.toString());
   if (!j.ok) {
     $("calibArrayMsg").textContent = j.msg || "应用失败";
@@ -1907,7 +2295,14 @@ $("calibArrayApply").onclick = async () => {
     await api(`/api/k230?hm=${hm}&vm=${vm}`);
   }
   const tuned = await api("/settings?save=1");
-  $("calibArrayMsg").textContent = "标定数组已应用并写入 Flash" +
+  const zWarn =
+    (cfg.zpick !== undefined && cfg.ztrans !== undefined &&
+     cfg.zpick >= cfg.ztrans) ||
+    (cfg.ztray !== undefined && cfg.ztrans !== undefined &&
+     cfg.ztray >= cfg.ztrans)
+      ? "；注意：工位下/中没有低于工位上，请重新标定"
+      : "";
+  $("calibArrayMsg").textContent = "标定已应用并写入 Flash" + zWarn +
     (tuned.ok ? "" : "（调参保存失败）") + "；Z 零点请按当前姿态重设";
   S.cfgEditing = false;
   await pollComp();
@@ -1915,6 +2310,15 @@ $("calibArrayApply").onclick = async () => {
 
 function renderComp(j) {
   S.comp = j;
+  if (S.lastState !== undefined && S.lastState !== j.state) {
+    logMsg(`比赛状态 ${S.lastState} → ${j.state}`,
+           j.error !== "NONE" ? "bad" : (j.state === "DEBUG_PAUSE" ? "warn" : ""));
+  }
+  S.lastState = j.state;
+  if (j.error !== "NONE" && j.error !== S.lastError) {
+    logMsg("故障：" + j.error, "bad");
+  }
+  S.lastError = j.error;
   const paused = j.state === "DEBUG_PAUSE";
   $("compState").textContent = j.state;
   $("compState").className = "badge " + (paused ? "warn" : (j.error !== "NONE" ? "bad" : (j.running ? "ok" : "")));
@@ -1934,7 +2338,12 @@ function renderComp(j) {
   const pickTotal = j.batch || 3;
   const total = placeMode ? j.place_batch : pickTotal;
   const done = placeMode ? (j.placed || 0) : (j.picked || 0);
-  $("compInfo").textContent = `${placeMode ? "已放" : "已装"} ${done}/${total} · 运行 ${seconds}s · Z=${j.zpos} 步` +
+  /* batch=0 且 place_batch=0：competition_start 的三趟完整流程 */
+  const lapFlow = !j.batch && !j.place_batch && !j.dmode;
+  const countText = lapFlow
+    ? `已装 ${j.picked || 0}/3 · 已放 ${j.placed || 0}/3`
+    : `${placeMode ? "已放" : "已装"} ${done}/${total}`;
+  $("compInfo").textContent = `${countText} · 运行 ${seconds}s · Z=${j.zpos} 步` +
     ` | 初始化：Z ${j.zok ? "有效" : "无效"}` +
     ` / 标定 ${j.cfgok ? "已确认" : "未确认"} | 故障：${j.error}`;
 
@@ -1960,7 +2369,32 @@ function renderComp(j) {
       }
     } else {
       const step = (j.cfg && j.cfg.sstep) || 0;
-      if (j.state === "BLIND_MOVE") {
+      const lapNo = Math.min((j.placed || 0) + 1, 3);
+      if (lapFlow) {
+        if (j.state === "ARM_STOW") {
+          progressText = `第 ${lapNo}/3 趟：收臂准备出发…`;
+        } else if (j.state === "SOURCE_TRAVEL" || j.state === "SOURCE_BRAKE") {
+          progressText = `第 ${lapNo}/3 趟：循迹前往源站…`;
+        } else if (j.state === "SOURCE_PREP" || j.state === "SOURCE_IDENTIFY" ||
+                   j.state === "SOURCE_ALIGN" || j.state === "SOURCE_PICK_LOAD") {
+          progressText = `第 ${lapNo}/3 趟：源站取第 ${lapNo} 件 · ${j.state}`;
+        } else if (j.state === "BLIND_MOVE") {
+          const carrying = (j.picked || 0) > (j.placed || 0);
+          progressText = `第 ${lapNo}/3 趟：` +
+            (carrying ? "盲走到靶区圆环 / 回线…" : "盲走到物料 / 回线…");
+        } else if (j.state === "IGNORE_LINES") {
+          progressText = `第 ${lapNo}/3 趟：直行 ${j.cfg.signore || 300} mm ` +
+            "忽略本区域后续横线…";
+        } else if (j.state === "TARGET_TRAVEL" || j.state === "TARGET_BRAKE") {
+          progressText = `第 ${lapNo}/3 趟：循迹前往靶区…`;
+        } else if (j.state === "TARGET_IDENTIFY") {
+          progressText = `第 ${lapNo}/3 趟：K230 识别圆环…`;
+        } else if (j.state === "TARGET_ALIGN") {
+          progressText = `第 ${lapNo}/3 趟：圆环视觉对位…`;
+        } else if (j.state === "TARGET_SELECT" || j.state === "TARGET_PLACE") {
+          progressText = `第 ${lapNo}/3 趟：从托盘取料放到地面…`;
+        }
+      } else if (j.state === "BLIND_MOVE") {
         progressText = `盲走步进 ${Math.abs(step)} mm（${step >= 0 ? "前进" : "后退"}）` +
           ` → 准备第 ${n}/${pickTotal} 个物料`;
       } else if (j.state === "ARM_STOW" || j.state === "SOURCE_PREP" ||
@@ -1979,6 +2413,12 @@ function renderComp(j) {
   const odom = j.odom || { x: 0, y: 0 };
   $("odomInfo").textContent = `里程：X ${Math.round(odom.x)} mm / Y ${Math.round(odom.y)} mm` +
     `（${j.dmode ? "调试：横线处清零后手动盲走，把 Y 填进标定" : "比赛模式"}）`;
+  const linkOk = !!(j.link && j.link.online);
+  setTile("tileK230", linkOk ? `在线 · ${j.link.mode}` : "离线",
+          linkOk ? "ok" : "bad");
+  setTile("tileComp", j.state + (j.running ? ` · ${done}/${total}` : ""),
+          paused ? "warn" : (j.error !== "NONE" ? "bad" : (j.running ? "ok" : "")));
+  setTile("tileOdom", `X ${Math.round(odom.x)} / Y ${Math.round(odom.y)}`, "");
   $("stepCalibInfo").textContent =
     `当前里程 Y：${Math.round(odom.y)} mm（1 号处清零 → 到 2 号 → 点②记录）`;
   refreshCalibDedup();
@@ -2014,6 +2454,12 @@ function renderComp(j) {
     ` · 置信度 ${j.vision.conf}% · 数据年龄 ${j.vision.age}ms`;
 
   $("compStart").disabled = !!j.running;
+  document.querySelectorAll("[data-goto-z]").forEach(b => {
+    b.disabled = !!j.running;
+  });
+  $("compStart").textContent = j.dmode
+    ? "▶ 启动旧逐站流程（调试）"
+    : "▶ 启动完整比赛（三趟）";
   $("pickOnce").disabled = !!j.running;
   $("pickTwo").disabled = !!j.running;
   $("placeStart").disabled = !!j.running;
@@ -2023,9 +2469,12 @@ function renderComp(j) {
   $("zSetMax").disabled = !!j.running;
   $("zReset").disabled = !!j.running;
   $("gripReset").disabled = !!j.running;
+  const zBad = (j.cfg.zpick >= j.cfg.ztrans || j.cfg.ztray >= j.cfg.ztrans);
   $("zLimInfo").textContent =
     `升降限位：工位下 ${j.cfg.zmin} / 工位上 ${j.cfg.zmax} 步 · 当前 ${j.zpos} 步 ` +
-    `| 动作：工位下 ${j.cfg.zpick} / 工位中 ${j.cfg.ztray} / 工位上 ${j.cfg.ztrans}`;
+    `| 动作：工位下 ${j.cfg.zpick} / 工位中 ${j.cfg.ztray} / 工位上 ${j.cfg.ztrans}` +
+    (zBad ? " ⚠ 工位下/中未低于工位上，请重新标定" : "");
+  $("zLimInfo").style.color = zBad ? "var(--warn)" : "var(--dim)";
   if (!S.cfgEditing) {
     cfgElements.forEach(el => {
       if (document.activeElement !== el &&
@@ -2033,15 +2482,6 @@ function renderComp(j) {
         el.value = j.cfg[el.dataset.cfg];
       }
     });
-  }
-  /* 标定数组：自动生成设备当前已保存的配置（含 K230 翻转） */
-  const calibText = JSON.stringify({
-    v: 1,
-    cfg: j.cfg || {},
-    flip: [j.flip && j.flip.hm ? 1 : 0, j.flip && j.flip.vm ? 1 : 0],
-  });
-  if ($("calibArray").value !== calibText) {
-    $("calibArray").value = calibText;
   }
   /* 流程标定页的实时值 */
   document.querySelectorAll("[data-cv]").forEach(el => {
@@ -2081,6 +2521,7 @@ function renderComp(j) {
     `K230 翻转：左右 ${fl.hm ? "开" : "关"} · 上下 ${fl.vm ? "开" : "关"}`;
 
   renderParams(j);
+  syncQuick();
 }
 
 async function pollComp() {

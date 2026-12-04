@@ -12,7 +12,6 @@
  */
 #include "ads1115.h"
 
-#include <math.h>
 #include <stddef.h>
 
 #include "freertos/FreeRTOS.h"
@@ -270,22 +269,4 @@ uint32_t ads1115_get_seq(void)
         xSemaphoreGive(s_data_mutex);
     }
     return seq;
-}
-
-bool ads1115_is_ready(void)
-{
-    return s_ready;
-}
-
-float ads1115_get_voltage(int index)
-{
-    float v = 0.0f;
-    if (index < 0 || index >= LINE_SENSOR_COUNT || s_data_mutex == NULL) {
-        return 0.0f;
-    }
-    if (xSemaphoreTake(s_data_mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
-        v = s_voltage[index];
-        xSemaphoreGive(s_data_mutex);
-    }
-    return v;
 }

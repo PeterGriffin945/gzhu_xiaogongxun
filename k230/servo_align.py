@@ -1,10 +1,10 @@
-# 正点原子 DNK230D（K230D BOX）视觉节点 — 极简回归版
+# 正点原子 DNK230D（K230D BOX）视觉节点 — 极简回归 + 靶环内圈锁定版
 #
 # 功能：
-#   1. 640x480 板载屏实时显示摄像头画面、ROI、准星、物料框与偏移量
+#   1. 640x480 板载屏实时显示摄像头画面、ROI、准星、物料/靶环框与偏移量
 #   2. 通过 PORT1（UART1，GPIO40/41，115200 8N1）与 ESP32-S3 通信
 #   3. 锁定本地标定的 LAB 阈值与 ROI，彻底屏蔽 ESP32 下发的配置覆盖
-#   4. 回归最基础纯粹的 find_blobs(merge=True) + 最大像素块追踪
+#   4. 物料模式用 merge=True + 最大面积；靶环模式用 merge=False + 面积区间锁定最内圈圆心
 #
 # 接线（PORT1 = UART1，官方例程/原理图确认）：
 #   K230 PORT1 GPIO40(TX) → ESP GPIO44(RX)
@@ -24,19 +24,23 @@ from media.media import MediaManager
 
 # ========================= 现场参数（只改这里即可） =========================
 # LAB 阈值：严格遵循 (L_min, L_max, A_min, A_max, B_min, B_max) 且 min < max
+# L_max 适当放宽至 100，防止靶环表面灯光反光造成断环
 THRESHOLDS = [
-    (30, 39, 8, 127, -128, 127),     # 0: 红/黄物料（对应 COLOR_RED 槽位上报）
-    (12, 68, -41, -8, -2, 34),      # 1: 绿
-    (15, 75, -20, 35, -75, -18),    # 2: 蓝
+    (19, 47, 12, 57, -14, 127),     # 0: 红/黄物料（对应 COLOR_RED 槽位上报）
+    (12, 100, -41, -8, -2, 34),     # 1: 绿
+    (15, 100, -20, 35, -75, -18),   # 2: 蓝
 ]
 
-# 物料 / 靶环 ROI 与基础面积阈值（VGA 640x480 坐标）
+# 物料参数（保持原样，最稳）
 MATERIAL_ROI = (20, 0, 600, 310)
-RING_ROI = (40, 30, 560, 400)
 MATERIAL_MIN_PIXELS = 800
 MATERIAL_MIN_AREA = 800
-RING_MIN_PIXELS = 800
-RING_MIN_AREA = 800
+
+# 靶环参数（方案一：放宽 ROI + 面积区间过滤，跳过外圈大弧，死锁正中央最内圈）
+RING_ROI = (20, 0, 600, 460)
+RING_MIN_PIXELS = 600
+RING_MIN_AREA = 600
+RING_MAX_AREA = 6500     # 若内圈没框住，看底部 area 数值适当调大（如 8500）；若框到了中圈就调小
 
 # 物料盘：黑胶带/圆检测（保留兼容）
 TRAY_THRESHOLDS = [(30, 100, -51, 127, -28, 100)]
@@ -54,7 +58,7 @@ FRAME_W = 640
 FRAME_H = 480
 RETICLE_X = 320
 RETICLE_Y = 240
-RETICLE_REGION = 20      # 半宽/半高 px；物料中心落在方框内即 ALIGNED
+RETICLE_REGION = 20      # 半宽/半高 px；中心落在方框内即 ALIGNED
 TRAY_TARGET_X = 320
 TRAY_TARGET_Y = 160
 
@@ -79,11 +83,14 @@ LINK_DEBUG = False
 
 PROFILES = {
     MODE_MATERIAL: {"roi": MATERIAL_ROI, "min_pixels": MATERIAL_MIN_PIXELS,
-                    "min_area": MATERIAL_MIN_AREA, "colors": MATERIAL_COLORS},
+                    "min_area": MATERIAL_MIN_AREA, "max_area": 150000,
+                    "merge": True, "colors": MATERIAL_COLORS},
     MODE_RING:     {"roi": RING_ROI, "min_pixels": RING_MIN_PIXELS,
-                    "min_area": RING_MIN_AREA, "colors": MATERIAL_COLORS},
+                    "min_area": RING_MIN_AREA, "max_area": RING_MAX_AREA,
+                    "merge": False, "colors": MATERIAL_COLORS},
     MODE_TRAY:     {"roi": TRAY_ROI, "min_pixels": TRAY_MIN_PIXELS,
-                    "min_area": TRAY_MIN_AREA, "thresholds": TRAY_THRESHOLDS},
+                    "min_area": TRAY_MIN_AREA, "max_area": 150000,
+                    "merge": True, "thresholds": TRAY_THRESHOLDS},
 }
 
 COLOR_STYLES = {
@@ -154,22 +161,31 @@ def code_to_color(code):
 
 
 def detect_blobs(img, profile):
-    """最纯粹的 ROI 内色块查找，不加任何复杂几何/禁区过滤。"""
+    """按模式执行纯色块查找；靶环模式按 max_area 过滤外圈大弧，只留内圈。"""
     thresholds = profile.get("thresholds", THRESHOLDS)
     colors = profile.get("colors")
+    max_area = profile.get("max_area", 150000)
+    do_merge = profile.get("merge", True)
     try:
         blobs = img.find_blobs(
             thresholds,
             roi=profile["roi"],
             pixels_threshold=profile["min_pixels"],
             area_threshold=profile["min_area"],
-            merge=True,
+            merge=do_merge,
         )
     except Exception:
         return []
-    if not blobs or colors is None:
-        return blobs or []
-    return [b for b in blobs if code_to_color(b.code()) in colors]
+    if not blobs:
+        return []
+    out = []
+    for b in blobs:
+        if b.area() > max_area:
+            continue
+        if colors is not None and code_to_color(b.code()) not in colors:
+            continue
+        out.append(b)
+    return out
 
 
 # ========================= 硬件初始化 =========================
@@ -332,7 +348,7 @@ try:
                                      "LOCAL CFG LOCKED",
                                      color=(100, 255, 160))
 
-        # 4. 分模式检测：直接选最大像素色块
+        # 4. 分模式检测
         profile = PROFILES.get(mode)
         preview = False
         if profile is None and mode == MODE_IDLE:
@@ -369,7 +385,14 @@ try:
                                           (c.y() - TRAY_TARGET_Y) ** 2)
                 except Exception:
                     tray_circle = None
+        elif mode == MODE_RING:
+            # 靶环模式：经过 max_area 过滤后只剩完整内圈，优先选离准星最近的内圈
+            if blobs:
+                blob = min(blobs,
+                           key=lambda b: (b.cx() - reticle_x) ** 2 +
+                                         (b.cy() - reticle_y) ** 2)
         else:
+            # 物料模式：直接选最大像素色块
             if blobs:
                 blob = max(blobs, key=lambda b: b.pixels())
 

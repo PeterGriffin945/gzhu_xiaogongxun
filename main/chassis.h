@@ -36,10 +36,11 @@ chassis_mode_t chassis_get_mode(void);
 void chassis_set_velocity(float vx, float vy, float omega);
 void chassis_lift_jog(float steps_per_sec);
 esp_err_t chassis_lift_move_to(int32_t target_position, float peak_sps);
+/** 手动标定/示教用：不做软限位检查，到点后仍按正常定步执行。 */
+esp_err_t chassis_lift_move_to_unbounded(int32_t target_position, float peak_sps);
 bool chassis_lift_move_active(void);
 bool chassis_lift_idle(void);
 void chassis_set_lift_limits(int32_t min_position, int32_t max_position);
-void chassis_invalidate_lift_limits(void);
 
 /** 开环短距平移：dx 向右、dy 向前，单位 mm；四轮按距离比例分配峰值步频。 */
 esp_err_t chassis_start_translation(float dx_mm, float dy_mm, float peak_sps);

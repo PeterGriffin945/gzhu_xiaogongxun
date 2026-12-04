@@ -48,14 +48,15 @@ typedef struct {
 
 void manipulator_init(void);
 void manipulator_configure(const manipulator_config_t *config);
+
+/** 把 4 个动作 Z 目标就地夹紧到 [lo, hi]；lo >= hi 时不修改。 */
+void manipulator_clamp_z_targets(manipulator_config_t *m, int32_t lo, int32_t hi);
 /** 选择当前物料盘槽位（0~2），PICK/UNLOAD 脚本的 BASE_TRAY 使用对应角度。 */
 void manipulator_set_tray_slot(uint8_t slot);
 esp_err_t manipulator_start(manipulator_operation_t operation);
 manipulator_status_t manipulator_update(void);
 bool manipulator_busy(void);
-esp_err_t manipulator_last_error(void);
 void manipulator_abort(void);
-uint8_t manipulator_current_step(void);
 
 #ifdef __cplusplus
 }

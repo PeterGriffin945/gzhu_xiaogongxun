@@ -7,12 +7,10 @@
  *   Core 1 : 20kHz 脉冲由 GPTimer ISR 产生；ADS1115 采样任务、100Hz 底盘控制
  */
 #include <inttypes.h>
-#include <stdio.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
-#include "esp_system.h"
 #include "nvs_flash.h"
 
 #include "ads1115.h"

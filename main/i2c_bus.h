@@ -27,7 +27,6 @@ esp_err_t tca_select(uint8_t channel);
 esp_err_t tca_deselect(void);
 
 /** TCA9548A 是否在线 */
-bool tca_available(void);
 
 /**
  * @brief 获取总线互斥锁

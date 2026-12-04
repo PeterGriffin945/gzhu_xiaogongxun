@@ -21,7 +21,6 @@ typedef enum {
     COMPETITION_SOURCE_IDENTIFY,
     COMPETITION_SOURCE_ALIGN,
     COMPETITION_SOURCE_PICK_LOAD,
-    COMPETITION_SOURCE_INDEX,
     COMPETITION_TARGET_TRAVEL,
     COMPETITION_TARGET_BRAKE,
     COMPETITION_TARGET_IDENTIFY,
@@ -32,6 +31,7 @@ typedef enum {
     COMPETITION_PLACE_ONE,     /* 从托盘取 1 个物料放到 0° 地面 */
     COMPETITION_PLACE_STOW,    /* 摆放完成：回零位（底座 90°） */
     COMPETITION_BLIND_MOVE,    /* 离开/返回黑线的定步盲走 */
+    COMPETITION_IGNORE_LINES,  /* 取放回线后直行忽略同区域后续横线 */
     COMPETITION_DEBUG_PAUSE,   /* 逢横线即停：等待 Web 人工抓取 */
     COMPETITION_FINISHED,
     COMPETITION_ABORTED,
@@ -39,7 +39,6 @@ typedef enum {
 
 typedef enum {
     COMPETITION_ERROR_NONE = 0,
-    COMPETITION_ERROR_CALIBRATION,
     COMPETITION_ERROR_VISION_LINK,
     COMPETITION_ERROR_VISION_TIMEOUT,
     COMPETITION_ERROR_ALIGNMENT,
@@ -93,8 +92,17 @@ typedef struct {
        先向右（Vx>0）走 source_side_mm，再向前（Vy>0）走 source_forward_steps 微步。
        两项都为 0 时回退使用旧 source_enter_mm 的前进距离。 */
     int32_t source_side_mm;
+    /* 已废弃：旧版以微步记录的前进距离；新代码用 source_forward_mm，
+       启动/迁移时会把旧值换算成 mm。 */
     int32_t source_forward_steps;
+    /* 取/放回线后，直行忽略同一区域后续横线的距离 mm（正=前进，0=关闭）。
+       物料区/靶区共用；通常取 300，覆盖第 2、3 条横线。 */
+    int32_t station_ignore_mm;
+    /* 源站：向右走完后再向前走多少 mm（正=前进）。 */
+    int32_t source_forward_mm;
 } competition_config_t;
+
+#define COMPETITION_STATION_IGNORE_MM_DEFAULT 300
 
 typedef struct {
     competition_state_t state;
@@ -109,7 +117,7 @@ typedef struct {
     uint8_t picked_count;
     uint8_t placed_count;
     uint8_t batch_picks;    /* 本次就地连续抓取目标数：0=完整流程 / 1 / 2 */
-    uint8_t batch_places;   /* 本次一键摆放目标数（按已装物料自动识别） */
+    uint8_t batch_places;   /* 本次一键摆放目标数（固定 1，放完切循迹） */
     uint8_t align_iterations;
     vision_color_t current_color;
     vision_color_t required_color;
@@ -137,11 +145,11 @@ esp_err_t competition_pick_once(void);
 esp_err_t competition_pick_two(void);
 
 /**
- * @brief 一键摆放：机械臂先到 0°/工位上，用 K230 识别圆环并对位，
- *        然后按角度从小到大逐件取料放到 0° 地面；两件之间前向盲走
- *        source_step_mm 并重新识别圆环；放完回收臂到 90°。
+ * @brief 一键摆放（每次只放 1 件）：机械臂先到 0°/工位上，
+ *        用 K230 识别圆环并对位，然后按角度从小到大选 1 个已装槽，
+ *        取料放到 0° 地面；收臂回 90°/Z 运输位后自动切回 PID 循迹。
  *
- * 按托盘颜色台账自动识别已装物料数；台账为空时回退第一趟的两个槽（1、2）。
+ * 按托盘颜色台账自动识别已装物料；台账为空时回退 1 号槽（tray_angles[0]）。
  */
 esp_err_t competition_place_start(void);
 void competition_abort(competition_error_t error);
@@ -177,7 +185,6 @@ esp_err_t competition_debug_resume(void);
  */
 esp_err_t competition_debug_execute(void);
 /** 调试模式：横线停车后人工遥控/执行；比赛模式：全自动盲走+识别。 */
-bool competition_debug_mode(void);
 esp_err_t competition_set_debug_mode(bool enable);
 
 /** 调试暂停时打开 K230 识别（物料站 MATERIAL / 靶环站 RING）。 */

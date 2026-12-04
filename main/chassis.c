@@ -186,7 +186,8 @@ void chassis_lift_jog(float steps_per_sec)
     taskEXIT_CRITICAL(&s_control_mux);
 }
 
-esp_err_t chassis_lift_move_to(int32_t target_position, float peak_sps)
+static esp_err_t lift_move_to(int32_t target_position, float peak_sps,
+                              bool check_limits)
 {
     if (!isfinite(peak_sps) || peak_sps <= 0.0f) {
         return ESP_ERR_INVALID_ARG;
@@ -194,7 +195,7 @@ esp_err_t chassis_lift_move_to(int32_t target_position, float peak_sps)
 
     esp_err_t result = ESP_OK;
     taskENTER_CRITICAL(&s_control_mux);
-    if (s_lift_limits_valid &&
+    if (check_limits && s_lift_limits_valid &&
         (target_position < s_lift_min_position || target_position > s_lift_max_position)) {
         result = ESP_ERR_INVALID_ARG;
     } else {
@@ -216,6 +217,17 @@ esp_err_t chassis_lift_move_to(int32_t target_position, float peak_sps)
     }
     taskEXIT_CRITICAL(&s_control_mux);
     return result;
+}
+
+esp_err_t chassis_lift_move_to(int32_t target_position, float peak_sps)
+{
+    return lift_move_to(target_position, peak_sps, true);
+}
+
+esp_err_t chassis_lift_move_to_unbounded(int32_t target_position, float peak_sps)
+{
+    /* 手动标定/示教：不受软限位约束，保存标定时再扩展限位 */
+    return lift_move_to(target_position, peak_sps, false);
 }
 
 bool chassis_lift_move_active(void)
@@ -244,14 +256,6 @@ void chassis_set_lift_limits(int32_t min_position, int32_t max_position)
             s_lift_cmd_us = esp_timer_get_time();
         }
     }
-    taskEXIT_CRITICAL(&s_control_mux);
-}
-
-void chassis_invalidate_lift_limits(void)
-{
-    taskENTER_CRITICAL(&s_control_mux);
-    s_control_generation++;
-    s_lift_limits_valid = false;
     taskEXIT_CRITICAL(&s_control_mux);
 }
 
@@ -469,16 +473,12 @@ static void chassis_task(void *arg)
             bool station_hit = false;
             if (ads1115_get_latest(volts, &seq)) {
                 if (seq != line_seq) {
-                    float dt = (last_line_frame_us == 0) ? 0.012f
-                               : (float)(now - last_line_frame_us) * 1e-6f;
+                    float dt = (last_line_frame_us == 0)
+                                   ? (float)ADS_REFRESH_MS / 1000.0f
+                                   : (float)(now - last_line_frame_us) * 1e-6f;
                     line_omega = line_follow_update(volts, dt, &line_seen, &line_err);
 
-                    uint8_t mask = 0;
-                    for (int i = 0; i < LINE_SENSOR_COUNT; ++i) {
-                        if (line_follow_is_black(volts[i])) {
-                            mask |= (uint8_t)(1U << i);
-                        }
-                    }
+                    uint8_t mask = line_follow_black_mask(volts);
                     portENTER_CRITICAL(&s_station_mux);
                     station_hit = station_detector_update(&s_line_station, mask,
                                                           seq, now / 1000);

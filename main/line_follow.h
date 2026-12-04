@@ -8,6 +8,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -32,6 +33,9 @@ void line_follow_set_params(const line_params_t *in);
 /** 依据当前阈值/极性判断某路是否为黑线 */
 bool line_follow_is_black(float voltage);
 
+/** 8 路电压 → 黑白位掩码，bit i 对应 v[i] 判黑 */
+uint8_t line_follow_black_mask(const float v[8]);
+
 /** 切换到循迹前重置积分项与丢线计时 */
 void line_follow_reset(void);
 
@@ -45,7 +49,6 @@ void line_follow_reset(void);
 float line_follow_update(const float v[8], float dt, bool *line_seen, float *error_out);
 
 /** 最近一次误差（调试用） */
-float line_follow_get_error(void);
 
 #ifdef __cplusplus
 }

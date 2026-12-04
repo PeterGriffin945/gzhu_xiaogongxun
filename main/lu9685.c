@@ -323,22 +323,8 @@ esp_err_t lu9685_init(void)
         s_slow[i].target_raw = LU9685_DEFAULT_CENTER;
         s_slow_enabled[i] = false;
     }
-    /* 底座慢速缓动，夹爪保持快速 */
+    /* CH0 底座慢速缓动，CH8 夹爪保持快速 */
     s_slow_enabled[LU9685_CH_BASE] = true;
-    /* CH0 底座：MG996R 180° 位置舵机，写绝对角度 0~180° 即到位并保持 */
-    s_mode[LU9685_CH_BASE] = LU9685_MODE_POSITION;
-    s_travel_deg[LU9685_CH_BASE] = 180.0f;
-    s_min_deg[LU9685_CH_BASE] = 0.0f;
-    s_max_deg[LU9685_CH_BASE] = 180.0f;
-    s_pos_deg[LU9685_CH_BASE] = 90.0f;
-    s_target[LU9685_CH_BASE] = 90;
-    /* CH8 夹爪：MG996R 180° 位置舵机，写绝对角度 0~180° 即到位并保持 */
-    s_mode[LU9685_CH_GRIPPER] = LU9685_MODE_POSITION;
-    s_travel_deg[LU9685_CH_GRIPPER] = 180.0f;
-    s_min_deg[LU9685_CH_GRIPPER] = 0.0f;
-    s_max_deg[LU9685_CH_GRIPPER] = 180.0f;
-    s_pos_deg[LU9685_CH_GRIPPER] = 90.0f;
-    s_target[LU9685_CH_GRIPPER] = 90;
     /* CH4 物料盘：MG90S 连续旋转 + 定时/视觉分度（3 槽，每格 120°） */
     s_mode[LU9685_CH_TRAY] = LU9685_MODE_CONTINUOUS;
 
@@ -403,11 +389,6 @@ bool lu9685_pulse_ready(void)
     return s_pulse_task_ready;
 }
 
-uint8_t lu9685_address(void)
-{
-    return s_addr;
-}
-
 esp_err_t lu9685_set_angle(uint8_t channel, uint8_t angle)
 {
     if (channel >= LU9685_MAX_CH) {
@@ -458,25 +439,6 @@ uint8_t lu9685_get_angle(uint8_t channel)
     return s_angles[channel];
 }
 
-esp_err_t lu9685_set_mode(uint8_t channel, lu9685_mode_t mode)
-{
-    if (channel >= LU9685_MAX_CH || mode > LU9685_MODE_CONTINUOUS) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    s_mode[channel] = mode;
-    if (mode == LU9685_MODE_POSITION) {
-        clear_pulse(channel);
-        stop_slow(channel);
-        s_pos_deg[channel] = deg_from_raw(channel, s_angles[channel]);
-    }
-    return ESP_OK;
-}
-
-lu9685_mode_t lu9685_get_mode(uint8_t channel)
-{
-    return (channel < LU9685_MAX_CH) ? s_mode[channel] : LU9685_MODE_POSITION;
-}
-
 esp_err_t lu9685_set_limits_deg(uint8_t channel, float min_deg, float max_deg)
 {
     if (channel >= LU9685_MAX_CH || !isfinite(min_deg) || !isfinite(max_deg) ||
@@ -487,25 +449,6 @@ esp_err_t lu9685_set_limits_deg(uint8_t channel, float min_deg, float max_deg)
     s_max_deg[channel] = max_deg;
     /* 不主动移动：只约束后续命令，避免标定时舵机突然动作 */
     return ESP_OK;
-}
-
-void lu9685_get_limits_deg(uint8_t channel, float *min_deg, float *max_deg)
-{
-    if (channel >= LU9685_MAX_CH) {
-        if (min_deg != NULL) {
-            *min_deg = 0.0f;
-        }
-        if (max_deg != NULL) {
-            *max_deg = 180.0f;
-        }
-        return;
-    }
-    if (min_deg != NULL) {
-        *min_deg = s_min_deg[channel];
-    }
-    if (max_deg != NULL) {
-        *max_deg = s_max_deg[channel];
-    }
 }
 
 esp_err_t lu9685_move_deg(uint8_t channel, float deg)
@@ -560,17 +503,6 @@ bool lu9685_pos_move_active(uint8_t channel)
     bool active = s_slow[channel].active;
     taskEXIT_CRITICAL(&s_pulse_mux);
     return active;
-}
-
-esp_err_t lu9685_step_deg(uint8_t channel, float delta_deg)
-{
-    if (channel >= LU9685_MAX_CH || !isfinite(delta_deg)) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    if (s_mode[channel] != LU9685_MODE_POSITION) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    return lu9685_move_deg(channel, s_pos_deg[channel] + delta_deg);
 }
 
 float lu9685_get_pos_deg(uint8_t channel)
@@ -690,77 +622,6 @@ esp_err_t lu9685_pulse_start_ramped(uint8_t channel, uint8_t speed_angle,
                                     uint32_t soft_ms)
 {
     return pulse_start_internal(channel, speed_angle, duration_ms, stop_angle, soft_ms);
-}
-
-esp_err_t lu9685_move_timed(uint8_t channel, uint16_t target_angle,
-                            uint8_t speed_angle, uint32_t ms_per_180,
-                            int stop_angle, uint32_t *duration_ms_out)
-{
-    if (channel >= LU9685_MAX_CH) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    if (s_mode[channel] == LU9685_MODE_POSITION) {
-        /* MG996 类位置舵机：写一次目标角度即到位并保持，绝不持续转 */
-        if (duration_ms_out != NULL) {
-            *duration_ms_out = 0;
-        }
-        return lu9685_move_deg(channel, (float)target_angle);
-    }
-    /* 连续通道：目标先按软限位夹紧（CH0 0~360°），再按标定的
-       ms_per_180 / speed_angle 换算转动时间；单次时长硬上限 SERVO_MAX_JOG_MS。 */
-    float target = clamp_deg(channel, (float)target_angle);
-    if (speed_angle == 0 || speed_angle >= 180) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    if (ms_per_180 == 0) {
-        ms_per_180 = ARM_BASE_SWEEP_MS_DEFAULT;
-    } else if (ms_per_180 > 60000U) {
-        ms_per_180 = 60000U;
-    }
-
-    int32_t current = (int32_t)s_target[channel];
-    int32_t delta = (int32_t)lroundf(target) - current;
-    if (delta == 0) {
-        if (duration_ms_out != NULL) {
-            *duration_ms_out = 0;
-        }
-        return ESP_OK;
-    }
-    uint32_t steps = (uint32_t)((delta > 0) ? delta : -delta);
-    uint32_t max_steps = (uint32_t)((uint64_t)SERVO_MAX_JOG_MS * 180ULL / ms_per_180);
-    if (max_steps == 0) {
-        max_steps = 1;
-    }
-    if (steps > max_steps) {
-        /* 标定值过小也不允许一次转太久，防止“一直转” */
-        steps = max_steps;
-        delta = (delta > 0) ? (int32_t)steps : -(int32_t)steps;
-    }
-    uint32_t duration = (steps * ms_per_180 + 90U) / 180U;   /* 四舍五入 */
-    if (duration > SERVO_MAX_JOG_MS) {
-        duration = SERVO_MAX_JOG_MS;
-    }
-    uint8_t run_speed = (delta > 0) ? speed_angle : (uint8_t)(180 - speed_angle);
-
-    esp_err_t err = lu9685_pulse_start(channel, run_speed, duration, stop_angle);
-    if (err == ESP_OK) {
-        s_target[channel] = (uint16_t)(current + delta);
-    }
-    if (duration_ms_out != NULL) {
-        *duration_ms_out = duration;
-    }
-    return err;
-}
-
-uint16_t lu9685_get_target_angle(uint8_t channel)
-{
-    if (channel >= LU9685_MAX_CH) {
-        return LU9685_DEFAULT_CENTER;
-    }
-    if (s_mode[channel] == LU9685_MODE_POSITION) {
-        return (uint16_t)lroundf(s_pos_deg[channel]);
-    }
-    return s_target[channel];
 }
 
 esp_err_t lu9685_set_target_angle(uint8_t channel, uint16_t angle)

@@ -549,11 +549,6 @@ bool stepper_move_active(stepper_axis_t axis)
     return (axis < AXIS_COUNT) && s_move_active[axis];
 }
 
-int32_t stepper_get_move_remaining(stepper_axis_t axis)
-{
-    return (axis < AXIS_COUNT) ? s_move_remaining[axis] : 0;
-}
-
 int32_t stepper_get_position(stepper_axis_t axis)
 {
     return (axis < AXIS_COUNT) ? s_position[axis] : 0;

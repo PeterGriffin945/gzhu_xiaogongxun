@@ -35,10 +35,8 @@ bool ads1115_get_latest(float v[8], uint32_t *seq);
 uint32_t ads1115_get_seq(void);
 
 /** 采样任务是否已产出数据 */
-bool ads1115_is_ready(void);
 
 /** 单路读取（0~7，0 对应探头 1） */
-float ads1115_get_voltage(int index);
 
 #ifdef __cplusplus
 }

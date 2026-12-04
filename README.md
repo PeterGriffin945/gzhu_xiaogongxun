@@ -1,595 +1,729 @@
-# 工创赛麦克纳姆轮小车 · ESP32-S3 底层驱动 + Web 调试台
+# 工创赛麦克纳姆轮小车 · ESP32-S3 + K230 视觉
 
-基于 **ESP-IDF v5.2+ / v6.x** 与 FreeRTOS 的高实时性底盘、机械臂与自动比赛控制系统。
-
-> **当前实车状态：底盘和夹爪舵机已经调好。**
->
-> 本工程已在本机 **ESP-IDF v6.1.0** 上完成编译验证：**0 warning / 0 error**，
-> 固件 0xEC150（966992 字节，约 944 KiB），2MB Flash 的 1500K app 分区剩余 38%。
+> 本文档是项目唯一说明文档，合并并取代了原 `HANDOFF.md`、`docs/ARCHITECTURE.md`、
+> `docs/DRIVER_API.md` 中重复的内容。
+> 更新时间：2026-12-05 · 分支：`main`
 
 ---
 
-## 1. 目录结构
+## 1. 项目现状
+
+ESP32-S3（ESP-IDF 6.1 / FreeRTOS 1000Hz）麦克纳姆轮工程车，K230D 视觉板通过 UART
+二进制协议协作，网页做调试与标定。
+
+当前能完成：
+
+- **底盘**：手动遥控、8 路模拟量 PID 循迹、定步盲走、里程计。
+  纯循迹模式检测到横线会自动停车并切回手动（8 路全黑 + 连续 3 帧，避免弯道误停）。
+- **步进**：5 轴 DRV8825，1/16 细分；M1~M4 底盘 + M5 升降；Z 软限位、S 形加减速。
+- **舵机**：CH0 底座 180° 位置舵机（慢速缓动）、CH8 夹爪 180° 位置舵机（快速响应、
+  闭爪零位下限）。CH4 物料盘已取消，物料盘固定为 3 槽，由底座 `tray_angles[3]` 定位。
+- **自动流程（三趟）**：绕赛道循迹 3 次，每趟源站取 1 件、靶站放 1 件；
+  三趟的源站/靶区盲走距离按“第一件距离 + (n-1)×间距”递增。
+  另有一键抓取单件/两件、一键摆放（K230 识别圆环、从托盘取料放到地面）用于调试。
+- **视觉**：物料/圆环识别、准星下发、左右/上下翻转、视觉对位；盲走后找不到物料时
+  支持瞬时提示小步试探 + 四向十字微扫。
+- **Web 调试台**：顶部常驻状态条、快捷调试卡、分区导航、统一调试日志，
+  以及手动遥控、循迹/PID 在线调参、舵机、标定流程、参数汇总/位姿记录。
+
+当前构建：
+
+- `helloworld.bin = 0x1022E0`（约 1.01 MiB），2MB Flash / 1500K app 分区剩余 **31%**。
+- `main/` 约 11,378 行 C/H；`k230/` 约 1,712 行 Python（含历史参考脚本）。
+- `idf.py build` 通过；网页内嵌 JS 已做语法与 DOM 引用校验。
+
+> 说明：硬件行为未变；本次改动完成编译验证，但**尚未做实车冒烟**。
+> 烧录后建议按第 9.3 节做一轮手动/循迹/标定回归。
+
+---
+
+## 2. 本次重构进展（2026-12-05）
+
+目标：在不改变控制算法、默认标定值和对外协议的前提下，删除死代码、收敛重复参数、
+合并复制逻辑，并把 Web 调试台重排为“调试优先”。
+
+### 2.1 删除的死代码
+
+- **K230 阈值/ROI 配置链**（整条从未被调用）：
+  `k230_vision_config_t`、`K230_VISION_FLAG_*`、`k230_vision_config_default()`、
+  `k230_link_set/get_vision_config()`、`settings_save/load_k230_vision()`、
+  NVS `k230vis` blob、`VISION_MSG_CONFIG` 枚举。`0x05` 编号保留为废弃占位。
+- **LU9685 零调用 API**：`lu9685_address/set_mode/get_mode/get_limits_deg/step_deg/
+  move_timed/get_target_angle`，以及只服务于 `move_timed` 的 `ARM_BASE_*` 宏。
+- **托盘视觉分度死路径**：`tray_controller_begin/complete_vision_index()`、
+  `s_vision_index` 分支、`tray_controller_invalidate/configure/forward_steps()`。
+- **零调用访问器**：`chassis_invalidate_lift_limits`、`tca_available`、
+  `ads1115_is_ready/get_voltage`、`line_follow_get_error`、`competition_debug_mode`、
+  `manipulator_last_error/current_step`、`settings_last_save_ok`、
+  `stepper_get_move_remaining`。`stepper_set/get_dir_invert` 保留（README 中的排障入口）。
+- **未使用宏**：`SERVO_PWM_FRAME_MS`、`SERVO_PULSE_MIN/MAX_US`、
+  `SERVO_BASE_TRAVEL/MIN/MAX_DEG`、`SERVO_GRIPPER_TRAVEL_DEG`、`WIFI_MAX_RETRY`、
+  `ARM_BASE_SPEED_ANGLE_DEFAULT` 等。`SERVO_BASE_STOP_DEG` 仍在使用，保留。
+- **未使用 include**：`main.c` 的 `<stdio.h>`/`esp_system.h`、`ads1115.c` 的 `<math.h>`、
+  `k230_link.c` 的 `<string.h>`。
+- **状态快照字段**：`last_command_seq`、`last_rx_seq`、`crc_errors`、`wheel_mps[]`、
+  `sensor_seq`。
+- **枚举值**：`COMPETITION_SOURCE_INDEX`、`COMPETITION_ERROR_CALIBRATION`，
+  同步更新名称表（删后仍一一对应）。
+
+### 2.2 参数收敛为单一真源
+
+- 机械臂默认 Z / 夹爪角度 / Z 限位边界集中为 `competition.c` 顶部宏：
+  `DEFAULT_Z_*_STEPS`、`DEFAULT_GRIPPER_*`、`Z_LIMIT_BOUND_STEPS`、`Z_MIN_TRAVEL_STEPS`。
+- 托盘默认值 75/2200/300 与合法范围集中到 `tray_controller.h`：
+  `TRAY_DEFAULT_*`、`TRAY_*_MIN/MAX`。
+- ADS 采样周期 `chassis.c` 改用 `ADS_REFRESH_MS`，不再写 `0.012f`。
+- Wi-Fi hostname / AP 信道 / 最大连接数 / 扫描上限集中到 `app_config.h`。
+- `app_config.h` 分节标题由“整步模式”改为“1/16 细分”。
+
+### 2.3 复制逻辑合并
+
+- `manipulator.c`：`start_gripper()` + `start_base()` 合并为 `start_servo(channel, ...)`。
+- `line_follow.c`：黑白判定统一为 `black_margin()`；新增 `line_follow_black_mask()`，
+  chassis / competition / web 三处不再各写一遍位掩码循环。
+- `lu9685.c`：删除 CH0/CH8 与全通道循环重复的初始化块。
+- `settings.c`：NVS 打开/写/commit/关闭收敛为 `nvs_write_blob()` / `nvs_read_blob()`。
+- `web_server.c`：8 处 JSON 响应统一为 `send_json()`；两个权限判断合并为
+  `manual_allowed_common()`；Z 限位夹紧复用 `manipulator_clamp_z_targets()`。
+- `competition.c`：枚举删除后重排；默认值与限位边界改为宏；`set_z_limits` 复用
+  `manipulator_clamp_z_targets()`。
+
+### 2.4 修复：默认对位速度无法通过自身校验
+
+原代码 `align_speed_sps` 默认 **700**，但 `valid_config()` 下限是
+`50 × WHEEL_MICROSTEP = 800`，新机保存标定会被整体拒绝。现统一为：
+
+- `VISION_ALIGN_MIN_SPS = 700`、`VISION_ALIGN_DEFAULT_SPS = 700`；
+- 运行时视觉对位仍夹紧到 700；盲走仍按配置值（700~10000）执行；
+- 网页提示与文档同步为 700。
+
+### 2.5 Web 调试台重排
+
+新增/调整：
+
+- **顶部状态条**（吸顶）：连接/IP/轮询延迟、底盘模式、急停、K230 在线与模式、
+  比赛状态与进度、升降 Z、8 路黑线数、里程。
+- **快捷调试卡**：急停/解除、手动/循迹、执行本站、跳过本站、抓一个、一键摆放、
+  K230 识别、里程清零；按钮禁用状态与原按钮同步。
+- **分区导航**：取料装盘 / 运动控制 / 循迹 PID / 机械臂舵机 / 手动调试 / 标定 / 参数；
+  平滑跳转，滚动时高亮当前分区。
+- **调试日志**（右下角可折叠）：记录所有 HTTP 命令的成功/失败/错误消息与比赛状态切换；
+  高频遥测（方向键、速度/PID 滑块）不刷屏。
+- 长说明折叠为 `details`，减少卡片高度；页面顺序改为：快捷 → 取放 → 运动 → 循迹 →
+  舵机 → 手动 → 标定 → 参数。
+- 原有控件 ID、事件、HTTP 接口全部保留。
+
+### 2.6 工程卫生
+
+- `.gitignore` 修复行内 `#` 注释导致的 5 条失效规则；新增 `.security/`、
+  `main/photo.jpg`（精确路径）。
+- `.vscode/settings.json` 的 clangd 编译数据库改为 `${workspaceFolder}/build`。
+- `sdkconfig.defaults` 删除由 choice 派生/不会生效的冗余行（fresh 生成结果不变）。
+
+### 2.7 三趟比赛流程（2026-12-05）
+
+- `competition_start()` 从“源站连抓 3 个后结束”改为**三趟循环**：
+  每趟源站取 1 件装车 → 原路回线 → 循迹到靶站 → 盲走到第 n 个圆环 →
+  K230 对位 → 从托盘取料放地面 → 收臂 → 回线 → 下一趟；第 3 趟放完结束。
+- 三趟盲走距离：源站 = 第一件 + (n-1)×`source_step_mm`；
+  靶区 = `target_enter_mm` + (n-1)×`target_step_mm`。
+- 靶区放置复用已有 `MANIPULATOR_OP_UNLOAD_AND_PLACE`（取盘料 → 放到地面 →
+  收臂 90°），高度用独立标定的 `z_ground_place`、角度用 `base_place`；
+  启动前置检查同时要求 `z_ground_place < z_transport`。
+- 三趟固定使用车上 1 号槽（代码下标 `tray_angles[0]`），
+  取料 `mark_loaded(0)`、放完 `mark_empty(0)`；
+  靶站不再按圆环颜色找槽，避免圆环颜色为 UNKNOWN 时误 abort。
+- 启动时自动打开底盘/升降 EN、清掉残留动作；不再拦标定确认、Z 零点、K230 在线，
+  点了“启动完整比赛”就直接进入流程（设备缺失会在流程中超时/报错）。
+- 网页增加三趟距离标定（senter/tenter/tstep）、第 n/3 趟进度提示，
+  启动按钮改为“启动完整比赛（三趟）”。
+
+---
+
+## 3. 目录结构
 
 ```
 helloworld/
-├── CMakeLists.txt              # 顶层工程
-├── sdkconfig.defaults          # FreeRTOS 1000Hz / 1.5MB app 分区 / USB 控制台等默认配置
-├── README.md
-├── docs/
-│   ├── ARCHITECTURE.md         # ★ 代码组织与架构总览（交接 / 外部咨询）
-│   └── DRIVER_API.md           # ★ 驱动接口手册（二次开发 / 其他 agent 调用）
-├── k230/                       # K230D / CanMV 视觉端
-│   ├── config.py               # UART、心跳、检测周期、LAB 阈值、ROI
-│   ├── main.py                 # 主循环：收命令、ACK、心跳、检测上报、屏幕状态
-│   ├── servo_align.py          # ★ DNK230D 专用：ST7701 640x480 + PORT1 UART1 + ROI/协议
-│   ├── protocol.py             # A5 5A 帧编解码、CRC8、流式解析、发送序号
-│   ├── vision.py               # blob 识别、颜色投票、置信度
-│   └── from_Gemini.py          # 原始 Gemini 参考脚本（协议未适配，仅供对照）
-└── main/
-    ├── CMakeLists.txt          # 组件源文件与依赖
-    ├── main.c                  # 启动流程、任务初始化、健康检查
-    ├── app_config.h            # ★ 全部引脚 / I2C 地址 / 机械与速度参数
-    ├── stepper.h / .c          # 5 轴 DDS 脉冲发生器 + 开环定步/位置计数
-    ├── mecanum.h / .c          # O 型麦轮逆运动学
-    ├── i2c_bus.h / .c          # I2C 主总线 + TCA9548A 复位/选通道/互斥锁
-    ├── ads1115.h / .c          # 双 ADS1115 乒乓流水采样（Core 1）
-    ├── lu9685.h / .c           # LU9685：单字节角度 + 连续舵机安全点动
-    ├── line_follow.h / .c      # 8 路模拟量加权 PID
-    ├── chassis.h / .c          # 手动 / 循迹 / 定步平移 / 升降统一控制
-    ├── vision_protocol.h / .c  # 视觉帧常量、CRC8、解析与编码
-    ├── k230_link.h / .c        # UART1 链路：心跳、模式命令、ACK、检测结果
-    ├── station_detector.h / .c # 8 路探头横线/工位检测（上升沿触发）
-    ├── tray_controller.h / .c  # 固定物料盘颜色台账（转盘已取消）
-    ├── manipulator.h / .c      # 升降 + 底座 + 夹爪动作脚本
-    ├── competition.h / .c      # 自动比赛状态机、标定与安全约束
-    ├── settings.h / .c         # 调参参数 NVS 持久化（PID/阈值/速度/舵机校准）
-    ├── safety.h / .c           # 全局急停锁存 / 解除
-    ├── wifi_sta.h / .c         # Wi-Fi STA + 断线重连 + AP 兜底热点 + 断开原因日志
-    ├── web_server.h / .c       # HTTP API
-    └── web_page.h              # 内嵌单页 HTML/JS 控制台（含取料装盘与标定卡片）
+├── main/                     # ESP32-S3 固件（扁平模块，按职责分层）
+│   ├── app_config.h          # 硬件引脚 / I2C 地址 / 机械尺寸 / 速度默认值（唯一硬件入口）
+│   ├── main.c                # 初始化顺序、低频健康检查
+│   ├── stepper.c/.h          # 5 轴 DDS 脉冲、S 形加减速、开环定步
+│   ├── mecanum.c/.h          # O 型麦轮逆运动学
+│   ├── i2c_bus.c/.h          # I2C + TCA9548A
+│   ├── ads1115.c/.h          # 双 ADS1115 乒乓采样
+│   ├── lu9685.c/.h           # 舵机板（位置舵机缓动 / 连续舵机定时点动）
+│   ├── line_follow.c/.h      # 8 路加权 PID + 黑白掩码
+│   ├── station_detector.c/.h # 横向站点线检测（去抖/重武装）
+│   ├── chassis.c/.h          # 100Hz 手动/循迹/定步仲裁、升降、里程
+│   ├── vision_protocol.c/.h  # A5 5A 帧 / CRC8 / 流式解析
+│   ├── k230_link.c/.h        # UART、命令/ACK、准星、翻转、结果
+│   ├── manipulator.c/.h      # 取放动作脚本
+│   ├── tray_controller.c/.h  # 托盘槽位颜色台账 + 调试分度
+│   ├── competition.c/.h      # 比赛状态机、配置、超时
+│   ├── safety.c/.h           # 全局急停锁存
+│   ├── settings.c/.h         # NVS 持久化
+│   ├── wifi_sta.c/.h         # STA + AP 兜底 + 扫描诊断
+│   ├── web_server.c/.h       # HTTP 接口
+│   ├── web_page.h            # 内嵌单页调试台（HTML/CSS/JS）
+│   └── CMakeLists.txt
+├── k230/
+│   ├── servo_align.py        # 现役 DNK230D 入口（UART1/GPIO40/41、VGA、ST7701）
+│   ├── protocol.py           # 通用协议实现
+│   ├── vision.py             # 通用视觉处理器
+│   ├── main.py               # 通用 QVGA/UART2 入口
+│   ├── config.py             # 通用参数
+│   └── from_Gemini.py        # 历史参考脚本（不参与部署）
+├── build/                    # 生成物，已忽略
+├── CMakeLists.txt
+├── sdkconfig.defaults
+└── README.md                 # 本文档（唯一说明）
 ```
+
+> 已删除：`HANDOFF.md`、`docs/ARCHITECTURE.md`、`docs/DRIVER_API.md`。
+> 历史内容仍可从 git 记录取回。
 
 ---
 
-## 2. 硬件接线（与需求逐项一致）
+## 4. 快速开始
 
-### 2.1 步进电机（5 × DRV8825，1/16 细分）
+### 4.1 编译 / 烧录（Windows）
 
-> **细分说明**：DRV8825 的 MS1/MS2/MS3 已通过跳线设为 **1/16 细分**（不占 GPIO）。
-> 因此固件里所有“步/秒、步数、加速度”都是**微步**单位，是整步数值的 16 倍：
-> 150 步/秒（整步）≡ 2400 微步/秒，Z 轴 6000 步 ≡ 96000 微步。
-> 若某块驱动仍是整步，把 `app_config.h` 里对应的 `WHEEL_MICROSTEP` /
-> `LIFT_MICROSTEP` 改回 1 即可，所有派生参数会自动缩放。
+Git Bash 直接调用 `idf.py` 容易触发 MSys/Mingw 路径问题，推荐 PowerShell：
 
-| 轴 | 位置 | STEP | DIR | 说明 |
-|---|---|---|---|---|
-| M1 | 右后 RR | GPIO 3 | GPIO 46 | |
-| M2 | 右前 RF | GPIO 17 | GPIO 18 | |
-| M3 | 左前 LF | GPIO 12 | GPIO 11 | 对置安装，DIR 逻辑默认取反 |
-| M4 | 左后 LR | GPIO 14 | GPIO 13 | 对置安装，DIR 逻辑默认取反 |
-| M5 | 升降轴 | GPIO 15 | GPIO 16 | |
+```powershell
+# 按本机实际 ESP-IDF 路径加载环境（示例）
+. 'C:\Espressif\tools\Microsoft.v6.1.PowerShell_profile.ps1'
+cd <repo-root>
+idf.py build
+idf.py -p COMx flash monitor
+```
 
-| 使能 | 引脚 | 逻辑 |
-|---|---|---|
-| 底盘 M1~M4 | GPIO 42 | 低 = 锁轴使能，高 = 脱机释放 |
-| 升降 M5 | GPIO 41 | 低 = 锁轴使能，高 = 脱机释放 |
+本机验证用的最小环境（Git Bash 内调用 PowerShell）：
 
-- 上电后 `stepper_init()` **最先执行**，两路 EN 立即拉高释放力矩，避免发热。
-- 左侧 DIR 取反可在运行时用 `stepper_set_dir_invert(AXIS_LF/LR, true/false)` 调整。
-- 升降轴支持**开环定步**：位置计数来自 ISR 实际发出的 STEP 脉冲，不是机械反馈；
-  自动比赛依赖上电后的 Z 零点标定建立坐标。
+```bash
+powershell.exe -NoProfile -Command '
+  $env:IDF_PATH="E:\esp\v6.1\esp-idf";
+  $env:IDF_TOOLS_PATH="E:\Espressif\tools";
+  $env:IDF_PYTHON_ENV_PATH="E:\Espressif\tools\python\v6.1\venv";
+  $env:ESP_IDF_VERSION="6.1.0";
+  $env:PATH="E:\Espressif\tools\xtensa-esp-elf\esp-15.2.0_20251204\xtensa-esp-elf\bin;E:\Espressif\tools\cmake\4.0.3\bin;E:\Espressif\tools\ninja\1.12.1;$env:PATH";
+  & "E:\Espressif\tools\python\v6.1\venv\Scripts\python.exe" `
+    "E:\esp\v6.1\esp-idf\tools\idf.py" build
+'
+```
 
-### 2.2 I2C 与传感器
+> 如果 `build/` 是从别的路径拷来的，CMake 会报 `CMakeCache.txt directory ... different`。
+> 删除 `build/` 后重新构建（`build/` 是生成物，可安全删除）。
 
-| 器件 | 连接 |
-|---|---|
-| I2C 主总线 | SDA = GPIO 8，SCL = GPIO 9，400 kHz |
-| TCA9548A | 地址 0x70，RESET = GPIO 40（初始化拉低 20ms 再拉高） |
-| CH0 | ADS1115 @0x48，A0~A3 → 探头 **5/6/7/8** |
-| CH1 | ADS1115 @0x49，A0~A3 → 探头 **1/2/3/4** |
-| CH2 | LU9685 @0x40 或 0x00（自动探测） |
+### 4.2 K230
 
-| 舵机 | LU9685 通道 | 控制方式 |
-|---|---|---|
-| 底座旋转（MG996R 180°） | CH0 | **位置舵机**，绝对角度 0~180°；固定物料盘 3 槽角度默认 96/140/180° |
-| 夹爪（MG996R 180°） | CH8 | **位置舵机**，绝对角度 0~180° |
-| ~~物料盘~~ | ~~CH4~~ | **已取消**：物料盘固定在车架上，不再旋转 |
+- 现役板型：DNK230D，运行 `k230/servo_align.py`（拷到板子作为 `main.py` 运行）。
+- 阈值/ROI/过滤参数在 `servo_align.py` 顶部“现场参数”区，ESP 不再下发。
+- 改完网页/固件后浏览器 **Ctrl+F5** 强刷。
 
-**LU9685 协议**：固定为单字节角度 `[ch, 0~180]`。芯片内部按 50Hz（20ms 帧）
-输出高电平 0.5~2.5ms 的 PWM：0°=0.5ms、45°=1.0ms、90°=1.5ms、
-135°=2.0ms、180°=2.5ms。位置舵机写角度后由软件缓动到位并保持；
-写 90° 停转，偏离越远转速越快，驱动会在设定时间后写回中位。
+### 4.3 Wi-Fi
 
-### 2.3 K230 视觉串口
+- STA 连接 `app_config.h` 中的 `WIFI_SSID/WIFI_PASS`；串口会打印 IP。
+- 连不上时自动开 AP `mecanum-car` / `mecanum123`，默认 `http://192.168.4.1/`。
+  凭据只在 `app_config.h` 维护，本文不再复述。
+
+---
+
+## 5. 硬件接线
 
 | 项目 | 值 |
 |---|---|
-| ESP32 逻辑串口 | UART1（重映射到已确认的 UART0 排针） |
-| ESP32 TX | GPIO 43 → K230 RX |
-| ESP32 RX | GPIO 44 ← K230 TX |
-| 波特率 / 格式 | 115200，8N1，无硬件流控 |
-| K230 端口 | **PORT1（UART1）**：GPIO40=TX、GPIO41=RX，115200 8N1 |
-| K230 屏幕 | ST7701 **640×480**，摄像头 VGA 640×480（DNK230D 官方例程配置） |
-| ESP32 控制台 | 已迁至 **USB Serial/JTAG**（`CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y`） |
+| 主控 | ESP32-S3，ESP-IDF 6.1（兼容 5.2+），FreeRTOS 1000Hz |
+| 底盘 | O 型麦轮；轮径 80mm、轴距 167mm、轮距 220mm |
+| 步进 | DRV8825，1/16；M1 3/46，M2 17/18，M3 12/11，M4 14/13，M5 15/16（STEP/DIR） |
+| 使能 | 底盘 EN GPIO42，升降 EN GPIO41；**低电平使能（锁轴）**，上电默认拉高释放 |
+| I2C | SDA GPIO8 / SCL GPIO9，400kHz；TCA9548A @0x70，RESET GPIO40 |
+| TCA 通道 | CH0 ADS1115@0x48（探头 5~8）；CH1 ADS1115@0x49（探头 1~4）；CH2 LU9685 |
+| LU9685 | @0x40（探测失败试 0x00）；CH0 底座、CH8 夹爪；CH4 仅保留调试分度 |
+| K230 串口 | K230 UART1：TX GPIO40 / RX GPIO41；ESP UART1：TX GPIO43 / RX GPIO44；115200 8N1，共地 |
+| K230 屏幕/相机 | ST7701 640×480；摄像头 VGA 640×480 RGB565（servo_align.py） |
 
-- 两板必须共地；交叉连接：**K230 GPIO40(TX) → ESP GPIO44(RX)**、
-  **K230 GPIO41(RX) ← ESP GPIO43(TX)**。
-- 因为 GPIO43/44 被视觉链路占用，`idf.py monitor` 需走 ESP32-S3 原生 USB 口，
-  不要再接 UART0 排针。
-- 上电后 `k230_link_init()` 会主动发送一次 `IDLE` 命令，把可能停留在上次模式的
-  K230 拉回待机。
+### 5.1 舵机通道
 
-**帧格式**（ESP32 与 K230 完全一致）：
-
-| 偏移 | 字节 | 字段 |
-|---|---|---|
-| 0~1 | 2 | 同步字 `A5 5A` |
-| 2 | 1 | 版本 `0x01` |
-| 3 | 1 | 类型 |
-| 4 | 1 | 序号 seq（0~255 循环） |
-| 5 | 1 | payload 长度（0~32） |
-| 6… | N | payload |
-| 末尾 | 1 | CRC8 |
-
-CRC8 参数：多项式 **0x07**、初值 0、无反射、xorout 0；覆盖 **版本到 payload 末尾**
-（即帧头 `0xA5 0x5A` 不参与计算）。帧开销固定 7 字节，单帧最大 39 字节。
-
-| 类型 | 名称 | 方向 | payload |
+| 通道 | 用途 | 类型 | 说明 |
 |---|---|---|---|
-| `0x01` | COMMAND | ESP32 → K230 | 1 字节模式：0 IDLE / 1 MATERIAL / 2 RING / 3 TRAY |
-| `0x02` | HEARTBEAT | 双向 | 空，**500ms** 周期 |
-| `0x03` | ACK | K230 → ESP32 | `command_seq, current_mode` |
-| `0x04` | TARGET | ESP32 → K230 | 6 字节：`x_lo,x_hi, y_lo,y_hi, region_lo,region_hi`（uint16 小端） |
-| `0x05` | CONFIG | ESP32 → K230 | 旧阈值配置帧，K230 已忽略 |
-| `0x06` | FLIP | ESP32 → K230 | 1 字节：bit0 左右翻转，bit1 上下翻转 |
-| `0x07` | FLIP_STATE | K230 → ESP32 | 1 字节：当前翻转状态 |
-| `0x10` | DETECTION | K230 → ESP32 | 11 字节，见下 |
-
-TARGET 由网页 `mcx/mcy/tol` 下发：K230 把准星画在 `(x,y)`，方框半宽为 `region`；
-物料中心落在方框内时 DETECTION 的 flags bit2 置 1。ESP 心跳每 500ms 重发一次 TARGET，
-K230 复位后也能自动同步。
-
-DETECTION 的 11 字节布局：
-
-```
-mode, color, flags, cx_lo, cx_hi, cy_lo, cy_hi, area_lo, area_hi, confidence, reserved
-flags: bit0=detected, bit1=stable, bit2=inside（物料中心在准星区域）
-```
-
-- 坐标与面积均为小端 16 位；`flags` bit0 = detected，bit1 = stable。
-- `color`：0 未知 / 1 红 / 2 绿 / 3 蓝。
-- 无目标时也会按周期上报，颜色、坐标、面积、置信度清零；ESP32 收到后把
-  `stable` 强制为 false。
-- K230 在 `DEBUG_UART_LOG=False` 时不会向协议 UART 写任何文本；**正常比赛必须保持关闭**，
-  否则 `K230 ...` 文本会污染二进制帧解析。
-
-**K230 端脚本选择**：
-
-| 文件 | 用途 |
-|---|---|
-| `k230/main.py` | 工程默认视觉节点：模式状态屏幕、心跳、检测上报 |
-| `k230/servo_align.py` | **DNK230D 专用**：按官方例程用 `Sensor(VGA)` + `Display.ST7701 640×480`；FPIOA 将 GPIO40/41 映射为 UART1；含 MATERIAL/RING ROI、命令/ACK/心跳/80ms 上报；**现场 LAB 阈值、ROI、面积阈值都集中在文件顶部“现场参数”区** |
-| `k230/from_Gemini.py` | 原始参考脚本，CRC 覆盖范围与串口均未适配，**不要直接用于比赛** |
-
-`servo_align.py` 是 **正点原子 DNK230D 专用版**（ST7701 640×480 + UART1 GPIO40/41），
-与 `main.py` 任选其一运行，二者不会同时运行。
-
-**识别过滤**（文件顶部可调）：`MATERIAL_COLORS` 限定只接受红/绿/蓝；
-`MATERIAL_MAX_ASPECT` / `MATERIAL_MIN_FILL` 排除背景细线和低填充色块；
-`MATERIAL_MAX_AREA` 排除过大的背景色块；默认 `PICK_BY_DISTANCE=True`
-选离准星最近的合法色块，而不是全图最大色块。若物料盘仍被误识别，
-把它对应的颜色从 `MATERIAL_COLORS` 删掉，或缩小 `MATERIAL_ROI`。
+| CH0 | 底座 | MG996R 180° 位置舵机 | 绝对角度 0~180°，每 30ms 走 1°（约 33°/s） |
+| CH4 | 物料盘 | MG90S 连续旋转 | 固定物料盘方案下比赛不用；网页调试命令仍可点动 |
+| CH8 | 夹爪 | MG996R 180° 位置舵机 | 绝对角度 0~180°，快速响应，有闭爪零位下限 |
 
 ---
 
-## 3. 自动比赛流程（赛道取料装盘）
+## 6. 系统架构
 
-### 3.0 比赛策略：横线 → 盲走 → 视觉抓取（全自动）
+### 6.1 分层
 
-`main/competition.c` 顶部 `COMPETITION_AUTO_MODE = 1`，比赛全程无人：
+- **驱动层**：stepper / i2c_bus / ads1115 / lu9685 / mecanum
+- **控制层**：chassis / line_follow / station_detector
+- **视觉层**：vision_protocol / k230_link
+- **任务层**：manipulator / tray_controller / competition / safety
+- **服务层**：settings / wifi_sta / web_server / web_page.h
 
-1. 循迹检测到物料站横线 → 停车（BRAKE）→ 按 `source_enter_mm` **盲走**到第一个物料进入相机视野。
-2. **到站预备（PREP）**：底座从 90° 转到赛道取料位 `base_pick`（当前为 **0°**），
-   Z 保持运输位；等底座缓动完成和稳定时间后再开识别。
-3. K230 识别颜色 → 按像素误差用遥控同款 `vx/vy` 速度控制平移对位 →
-   底座/升降/夹爪完成抓取并装盘。
-4. 固定物料盘：第 n 个物料放到 `tray_angles[n]`（默认 96/140/180°）对应的槽位。
-   不再有 CH4 转盘或 K230 视觉分度；装盘脚本直接把底座转到该角度，到 Z 位置松开夹爪。
-   放完后按 `source_step_mm` 盲走到下一个物料，重复直到 3 个抓完。
-5. 第 3 个物料装盘完成后直接 `FINISHED`，不再回黑线、不再前往靶环区。
-6. 全自动下丢线 3s、视觉超时、动作超时、K230 离线都会安全中止。
+### 6.2 任务与中断
 
-> 靶环状态（`TARGET_*`）与 `UNLOAD_AND_PLACE` 脚本仍保留在代码中，但当前流程
-> 抓满 3 个即结束，不会进入；`source_exit_mm`、`target_*`、`base_place`、
-> `z_ground_place` 当前不再使用。
+| 核 | 执行体 | 周期 | 优先级 | 栈 |
+|---|---|---|---|---|
+| 中断 | GPTimer 50µs ISR（5 路相位累加 + 计步） | 20kHz | 硬件 3 | — |
+| Core 0 | `step_ramp` 速度斜坡 | 1ms | 12 | 4KB |
+| Core 0 | `k230_link` UART 收发/心跳 | 20ms | 4 | 4KB |
+| Core 0 | `settings` NVS 防抖保存 | 500ms 轮询 | 2 | 4KB |
+| 未绑定 | `wifi_sup` Wi-Fi 监督 | 事件/轮询 | 3 | 4KB |
+| Core 1 | `chassis` 控制环 | 10ms | 6 | 4KB |
+| Core 1 | `ads_sample` 8 路采样 | 12ms | 4 | 4KB |
+| Core 1 | `competition` 状态机 | 10ms | 3 | 8KB |
+| Core 1 | `srv_pulse` 舵机点动计时 | 5ms | 3 | 4KB |
+| — | HTTPD / Wi-Fi 事件 | 事件 | IDF 默认 | httpd 12KB |
 
-盲走距离在网页“标定流程 · 补充 · 底盘距离”的
-“物料：横线→首料 / 物料间距”中标定，
-标定完点 **“一键保存全部（标定 + 调参到 Flash）”** 写入 NVS。
-
-需要人工调试时，把 `COMPETITION_AUTO_MODE` 改成 `0` 重新编译，即回到
-“逢横线即停、网页执行/跳过”的半自动模式。
-
-### 3.0.1 调试模式（网页运行时切换）
-
-“取料装盘”卡片的“人工调试”折叠区有 **“全自动” / “人工调试”** 两个按钮，运行前切换：
-
-1. 调试模式下循迹到横线会停车（`DEBUG_PAUSE`），不会自动盲走或识别。
-2. 卡片显示 **里程 X/Y（mm）**；在横线处点“**里程清零**”，用方向键手动开到物料，
-   Y 就是 `senter`；继续开到下一个物料，差值就是 `sstep`。
-3. 点“**开启 K230 识别**”切到 MATERIAL，网页 `aim` 会提示方向和厘米数；
-   人工对准后点“**执行抓取**”。
-4. 调试模式不会自动回线：抓完第 3 个后流程直接结束，不再前往靶环区。
-5. 所有标定填好后点“**保存全部标定**”。
-
-正式比赛前切回“比赛模式”，启动后全程无人。
-
-### 3.1 状态机
+### 6.3 控制链路
 
 ```
-MANUAL → ARM_STOW → SOURCE_TRAVEL → SOURCE_BRAKE
-      → BLIND_MOVE(横线→首料) → SOURCE_PREP(底座 0°, Z 工位上)
-      → SOURCE_IDENTIFY → SOURCE_ALIGN → SOURCE_PICK_LOAD
-      → BLIND_MOVE(物料间距) → SOURCE_PREP → SOURCE_IDENTIFY → …（共 3 个）
-      → FINISHED
-任意故障 / 超时 / 手动中止 → ABORTED
+Web/HTTP ──► chassis(手动/循迹/定步) ──► mecanum ──► 4 轮目标步频 ──┐
+ADS1115 ──► 8 路电压 ──► line_follow PID ──► ω ───────────────────┤
+K230 ──► 检测帧 ──► competition 状态机 ──► manipulator/tray/chassis ┤
+                                                                    ▼
+                                              stepper 目标速度 ──► 1kHz S 形斜坡
+                                                                    ▼
+                                              20kHz GPTimer ISR ──► STEP 脉冲 + 位置计数
 ```
 
-`TARGET_*` 与 `UNLOAD_AND_PLACE` 仍保留，但当前流程不会进入。
+- **手动**：方向键只给方向，四轮步频峰值归一化到 `chassis_base_speed`。
+- **循迹**：基础航速 = `chassis_base_speed`；PID 输出转向；丢线不停车。
+- **升降**：开环定步，带 `[z_min, z_max]` 软限位；点动/定步互斥。
+- **急停**：锁存后清脉冲、停底盘/升降、取消舵机定时并中止比赛；锁存期间运动接口 423。
 
-| 状态 | 行为 |
-|---|---|
-| `MANUAL` | 待机，网页手动命令可用 |
-| `ARM_STOW` | 收臂脚本：张开夹爪 → Z 回运输位 → 底座回运输角 |
-| `SOURCE_TRAVEL` | 切循迹模式驶向物料区；横线触发后停车，交给 BRAKE |
-| `SOURCE_BRAKE` | 等待四轮速度归零，然后按 `source_enter_mm` 盲走到首料 |
-| `SOURCE_PREP` | 底座转到 `base_pick`（0°）、Z 保持运输位；等缓动/稳定后再识别 |
-| `SOURCE_IDENTIFY` | K230 进入 MATERIAL 模式，等待稳定颜色与置信度达标 |
-| `SOURCE_ALIGN` | 按视觉误差给底盘 `vx/vy` 速度，视觉每帧修正，直到进入准星/容差 |
-| `SOURCE_PICK_LOAD` | 执行"地面抓取 → 装入盘内 → 回运输位"动作脚本 |
-| `SOURCE_INDEX` | ~~已取消~~：固定物料盘不再分度 |
-| `TARGET_TRAVEL` | 保留；当前取料装盘流程不进入 |
-| `BLIND_MOVE` | 按标定距离定步盲走（离开/返回黑线、物料或靶环间距） |
-| `DEBUG_PAUSE` | 仅 `COMPETITION_AUTO_MODE=0` 调试：人工对位后执行/跳过 |
-| `TARGET_BRAKE` | 停车后按 `target_enter_mm` 盲走到首环 |
-| `TARGET_IDENTIFY` | K230 进入 RING 模式，识别目标颜色 |
-| `TARGET_ALIGN` | 按靶环基准做视觉对位 |
-| `TARGET_SELECT` | 按颜色找到固定物料盘槽位，底座转到对应 `tray_angles[slot]` |
-| `TARGET_PLACE` | 放置动作；随后按 `target_step_mm` 盲走到下一个靶环 |
-| `FINISHED` | 已装盘 3 个，正常结束 |
-| `ABORTED` | 任意故障、超时或手动中止 |
+### 6.4 并发与锁
 
-### 3.2 启动前置条件（`competition_start()` 逐项检查）
-
-必须**同时满足**以下条件，否则返回 `ESP_ERR_INVALID_STATE`：
-
-1. 当前未在运行（`running == false`）。
-2. 标定已确认（`config_confirmed == true`，网页"保存并确认本次标定"）。
-3. Z 零点有效（`z_zero_valid == true`，网页"设当前 Z 为运输零点"）。
-4. 盘位零点有效（`tray.zero_valid == true`，网页"设当前盘位为 slot0"）。
-5. 两路 EN 都使能（底盘 M1~M4、升降 M5）。
-6. LU9685 在线、舵机后台任务可用。
-7. ADS1115 已有有效采样帧。
-8. 所有执行器静止：机械臂空闲、无平移运动、升降空闲。
-
-> 当前流程不要求 K230 在线，视觉板可以完全不接。
-
-启动成功后先 `chassis_stop()` 强制回到手动并平滑停车，再重新应用标定、
-安装升降软限位 `[z_min, z_max]`，然后进入 `ARM_STOW`。
-`z_min` 默认为负值，因此上电后可以先向下点动；推荐顺序：
-**设 Z 零点 → 降到机械最低点并点“把当前设为升降最低点” → 升到最高点并点“设为最高点”**。
-
-### 3.3 中止语义与超时
-
-- **中止（ABORTED）**：停止机械臂、底盘，取消所有舵机缓动，
-  把 K230 切回 IDLE，并**同时作废 Z 零点与盘位零点**。重新启动前必须重新
-  设 Z 零点、盘位零点并重新确认标定。
-- **6 分钟总时限**：`run_elapsed_ms >= 360000` 立即以 `TIMEOUT` 中止。
-- **丢线不停车**：循迹阶段看不到线时保持上一次转向、继续以基础航速前进，
-  由站点检测或 6 分钟总时限兜底，不会因短暂断线停车。
-- **刹车超时**：停车后等待四轮速度归零，允许时间为
-  `max(1800ms, 当前最大轮速 / 加速度 × 1000 + 800ms)`；超时以 `CHASSIS` 中止。
-  低加速度（如 100 步/秒²）会自动放宽，避免误报。
-- **其他超时**：识别 12s、视觉对位 24s、单次取放动作 180s、传感器帧停滞 500ms。
-- 网页 **“■ 全局中止”**（`/api/stop`）等价于手动中止，同样会作废两个零点。
-
----
-
-## 4. 实时性设计
-
-### 4.1 20 kHz DDS 脉冲（`stepper.c`）
-
-- GPTimer 1 MHz 计数、50us 报警周期，ISR 中用 32 位相位累加器同时产生 5 路 STEP。
-- STEP 高电平固定 **50us（≥3us）**，相邻脉冲之间至少 50us 低电平；ISR 每 tick
-  最多发一个脉冲，所以**脉冲率硬上限 10 kHz**（1/16 细分下约 0.64 m/s 轮速）。
-- 相位累加每拍无条件执行，保证步频精度；速度 → 相位增量在 1 kHz 任务中换算。
-- **S 形软加减速**（降低噪声、发热与抖动）：
-  - 起步速度 **960 微步/秒**（整步 60 步/秒的等价物理速度）；1/16 细分后低速
-    共振明显减小，不再沿用整步时代的高速起步硬跳；
-  - 速度接近 0 或接近目标时自动降低加速度（`accel_scale` 钟形系数），减小冲击；
-  - 默认加速度 **19200 微步/秒²**（= 整步 1200），可 Web 滑块或 `stepper_set_accel()` 调整；
-  - 开环定步运动起步速度 640 微步/秒（升降同理），并按剩余脉冲数限制速度；
-  - **换向必须先减速到 0**，再切换 DIR，避免带速换向丢步；
-  - 默认底盘航速 **2400 微步/秒**（整步 150），滑块 800~4800 微步/秒
-    （整步 50~300）；升降默认 **6400 微步/秒**（整步 400），滑块 1600~10000。
-- 定步运动的位置计数在 ISR 内累加，最后一个脉冲由 ISR 自己封口，不再补发。
-
-### 4.2 ADS1115 乒乓流水（`ads1115.c`）
-
-- 新 I2C 主驱动，所有事务 **20ms 超时**，总线级互斥锁防止通道错切。
-- 860 SPS、±6.144V（PGA=2/3）、单次转换；单次转换 1.163ms，等待 1.25ms。
-- 两块 ADS **并行转换**：触发 A 板 → 触发 B 板 → 读 A → 触发 A 下一路 → 读 B → …
-- 8 路完整刷新约 **6~8ms**，刷新周期 12ms（约 83Hz），彻底消除秒级滞后。
-- 单次总线错误沿用上一拍缓存值，不会冻结整帧数据。
-
-### 4.3 任务/核心分配
-
-| 核心 | 任务 | 周期/优先级 |
+| 锁 | 保护对象 | 说明 |
 |---|---|---|
-| Core 0 | GPTimer 脉冲 ISR | 50us / 中断 |
-| Core 0 | 步进速度斜坡 `step_ramp` | 1kHz / prio 12 |
-| Core 0 | K230 链路 `k230_link` | 20ms / prio 4 |
-| Core 0 | Wi-Fi、HTTP 服务 | 事件驱动 |
-| Core 1 | ADS1115 采样 `ads_sample` | 12ms / prio 4 |
-| Core 1 | 底盘控制环 `chassis` | 10ms / prio 6 |
-| Core 1 | 比赛状态机 `competition` | 10ms / prio 3 |
-| Core 1 | 舵机点动计时 `srv_pulse` | 5ms / prio 3 |
+| `s_lock`（比赛互斥） | 比赛状态/配置/零点 | HTTP 与比赛任务共用 |
+| `s_control_mux`（自旋锁） | 模式、速度指令、升降指令、代次 | 100Hz 控制环与 HTTP |
+| `s_move_mux`（自旋锁，ISR 也用） | 目标速度、相位、定步进度 | ISR 与斜坡任务 |
+| 托盘递归锁 | 槽位台账/分度过程 | 比赛任务与 HTTP |
+| I2C 互斥锁 | “选 TCA 通道 + 事务”原子性 | 所有 I2C 器件 |
+| ADS 数据锁 | 8 路电压缓存 | 采样任务与读取方 |
+| settings 互斥锁 | NVS blob | 保存任务与 HTTP |
 
-采样任务优先级低于控制环，等待转换的自旋不会阻塞 100Hz 控制。
-比赛状态机与舵机点动优先级较低，不会挤占底盘与采样实时性。
+锁顺序：比赛锁 → 底盘控制锁 → 步进 move 锁；托盘锁 / I2C 锁不反向获取比赛锁。
 
-### 4.4 安全机制
+### 6.5 单位
 
-- Web 遥控指令 **400ms 看门狗**：浏览器断开或松键后自动停车。
-- 升降点动 **500ms 看门狗**；定步升降运动不受该看门狗影响，由剩余步数结束。
-- EN 关闭时底盘/升降目标强制清零，并取消进行中的定步运动。
-- 升降软限位 `[z_min, z_max]`：点动与定步移动都会检查，防止开环越界；
-  两个值都可以通过网页“设为最低点/最高点”现场标定，不再固定从 0 开始。
-- 手动循迹丢线：**不停车**，保持上次转向继续走；全自动比赛时丢线超过 **3s** 会安全中止。
-- 自动比赛：传感器帧停滞 500ms、K230 离线、舵机故障、丢线 3s、动作超时都会中止。
-- CH0 底座由后台任务按 1°/30ms 缓动；CH8 夹爪保持原来的快速响应。
-  急停会立刻停止缓动并保持当前位置。物料盘已固定在车架，不再使用 CH4 转盘。
-- 停车为梯形减速，急停可调用 `stepper_abort_all()`。
+- 200 整步/圈 × 16 = **3200 微步/圈**；约 **15,670 微步/(m/s)**，1 微步 ≈ 0.064mm。
+- 单轴限速 **10,000 微步/秒**（20kHz tick、每 tick 最多一个脉冲，约 0.64m/s）。
+- 底盘默认 **2400 微步/秒（150 整步）**，范围 800~4800；
+  升降默认 6400 微步/秒（400 整步），范围 1600~10000。
+- 默认加速度 19200 微步/秒²；起步 960 微步/秒；Z/舵机单位见第 11 节。
 
 ---
 
-## 5. 机械参数（必须按实车修改）
+## 7. 比赛流程
 
-在 `main/app_config.h` 中：
+### 7.1 状态机
 
-```c
-#define WHEEL_DIAMETER_MM       80.0f    /* 轮径（实测） */
-#define WHEEL_MICROSTEP         16       /* DRV8825 1/16 细分 */
-#define WHEEL_STEPS_PER_REV     (200 * WHEEL_MICROSTEP)   /* 3200 微步/圈 */
-#define WHEELBASE_MM            167.0f   /* 前后轴心距（实测） */
-#define TRACK_MM                220.0f   /* 左右轮中心面距（实测） */
-```
-
-当前参数下：`k = (167 + 220) / 2 = 193.5 mm`，
-每米约 `3200 / (π × 0.08) ≈ 12732` 微步。
-
-逆运动学（O 型，`vy` 前进、`vx` 右移、`ω` 逆时针为正）：
+`competition_state_t`（21 个）：
 
 ```
-RR = vy + vx + k·ω      RF = vy - vx + k·ω
-LF = vy + vx - k·ω      LR = vy - vx - k·ω      k = (轴距 + 轮距) / 2
+MANUAL, ARM_STOW, SOURCE_TRAVEL, SOURCE_BRAKE, SOURCE_PREP,
+SOURCE_IDENTIFY, SOURCE_ALIGN, SOURCE_PICK_LOAD,
+TARGET_TRAVEL, TARGET_BRAKE, TARGET_IDENTIFY, TARGET_ALIGN,
+TARGET_SELECT, TARGET_PLACE, PLACE_READY, PLACE_ONE, PLACE_STOW,
+BLIND_MOVE, DEBUG_PAUSE, FINISHED, ABORTED
 ```
 
-自动比赛的机械/视觉标定不在 `app_config.h`，而在网页“标定流程”卡片或
-`/api/competition/config` 中设置；默认值只是占位，必须按实车实测。
-开环升降约 **1 微步 ≈ 0.064mm**（3200 微步/圈，丝杆导程需按实车确认；
-整步标定的 Z 值 ×16 即为微步值）。
+错误码：`NONE, VISION_LINK, VISION_TIMEOUT, ALIGNMENT, TRAY, MANIPULATOR, CHASSIS,
+SENSOR, SERVO, TIMEOUT, MANUAL_STOP`。
+
+### 7.2 完整比赛：三趟（每趟取 1 放 1）
+
+三趟 = 绕赛道循迹三次。第 n 趟（n=1/2/3）的盲走距离：
+
+- 源站：`sside` 横向 + `sfwd` 纵向（**均为 mm**；任一非 0 时；另一项可为 0），
+  两项都为 0 时用 `source_enter_mm`；在此基础上再加 `(n-1) × source_step_mm`。
+- 靶区：`target_enter_mm + (n-1) × target_step_mm`（正=前进）。
+
+```
+MANUAL → ARM_STOW（夹爪张开 → Z 运输位 → 底座 90°）
+
+第 n 趟：
+→ SOURCE_TRAVEL：循迹到源站横线 → SOURCE_BRAKE
+→ BLIND_MOVE：盲走到第 n 个物料（距离见上）
+→ SOURCE_PREP：Z 运输位 → 底座 base_pick(0°) → 等 base_settle_ms
+→ SOURCE_IDENTIFY：K230 MATERIAL；稳定后 SOURCE_ALIGN 对位
+→ SOURCE_PICK_LOAD：取 1 件，装 1 号槽（`tray_angles[0]`；PICK_AND_LOAD，结束在 90°）
+→ BLIND_MOVE：按源站距离原路退回横线
+→ IGNORE_LINES：直行 station_ignore_mm（默认 300mm），忽略本区域第 2、3 条横线
+→ TARGET_TRAVEL：循迹到靶站横线 → TARGET_BRAKE
+→ BLIND_MOVE：盲走到第 n 个圆环
+→ TARGET_IDENTIFY：K230 RING → TARGET_ALIGN 视觉对位
+→ TARGET_SELECT：确认本趟装的 1 号槽（`tray_angles[0]`）有料
+→ TARGET_PLACE：从托盘取料 → 底座 base_place(0°) → 降到 z_ground_place →
+    松开 → 升回运输位 → 收臂 90°（UNLOAD_AND_PLACE）
+→ n<3：按靶区距离原路退回横线 →
+    IGNORE_LINES 直行 station_ignore_mm，忽略靶区第 2、3 条横线 → SOURCE_TRAVEL（下一趟）
+
+n=3 放置完成 → FINISHED
+```
+
+- 源站/靶站横线由 8 路探头识别；**每个区域只认第 1 条横线**。
+  取/放回线后先进入 `IGNORE_LINES`：位置模式直行 `station_ignore_mm`
+  （默认 300mm，物料区/靶区共用），期间不启用站点检测，跳过第 2、3 条横线；
+  走完再恢复循迹。进入 TRAVEL 时站点检测会重新武装，下一区域的第 1 条线才触发。
+- 取/放完成后按**里程计净位移**（入站盲走 + 视觉对位 + 搜索/提示）反向盲走回线，
+  再继续循迹；仍是轮步开环推算，打滑会累积误差，需要实车验证。
+- 第三趟放完停在靶区，不返回起点。
+- 启动前要求 K230 在线（源站与靶站都需要视觉）；急停、执行器未静止会拒绝启动。
+
+### 7.3 一键抓取 / 一键摆放
+
+- `pick_once`：`ARM_STOW → SOURCE_PREP → SOURCE_IDENTIFY → SOURCE_ALIGN →
+  SOURCE_PICK_LOAD → FINISHED`，抓当前车前 1 个，装 `tray_angles[0]`。
+- `pick_two`：同上，抓完第 1 个后盲走 `source_step_mm` 到第 2 个，再抓 1 个；
+  共 2 个后 `FINISHED`。装 `tray_angles[2] → [1]`。
+- `place_start`（每次只放 1 件）：
+  ```
+  PLACE_READY：夹爪张开 → Z 工位上 → 底座 0°
+  → TARGET_IDENTIFY：K230 RING 识别圆环
+  → TARGET_ALIGN：与取料相同的视觉对位
+  → PLACE_ONE：按底座角度从小到大选 1 个已装槽 → 取料 → 放 0° 地面
+  → PLACE_STOW：收臂回零位（90° / Z 运输位）
+  → 切回 PID 循迹（CHASSIS_MODE_LINE），比赛状态回到 MANUAL
+  ```
+  已装槽位来自取料时记录的托盘颜色台账；台账为空（断电等）时回退
+  1 号槽（`tray_angles[0]`）。放完 1 件后不会继续抓第 2 件；
+  托盘还有料时，再点一次“一键摆放 1 件”才会放下一件。
+
+### 7.4 调试暂停（旧逐站流程）
+
+仅在“人工调试”模式启动时进入（此时 `s_lap_mode=false`，执行旧的逐站取料流程，
+不做三趟靶区循环）。循迹检测到源站横线后进入 `DEBUG_PAUSE`：
+
+```
+TRAVEL ──横线──► DEBUG_PAUSE
+                    ├─ execute（物料站）→ SOURCE_PICK_LOAD → …
+                    └─ resume/skip → 定步跨线 → 回到原 TRAVEL
+```
+
+暂停期间放行 `/api/move`、`/api/lift`、`/api/servo` 与托盘调试命令；
+点“跳过本站/恢复循迹”会先定步跨出横线（1500 微步 ≈ 96mm），再重置站点检测。
+
+### 7.5 启动条件
+
+- 完整三趟流程 `competition_start()`：**只要求当前没有流程在跑、急停未锁存**。
+  启动后自动打开两路 EN、停掉残留动作；不再检查标定确认、Z 零点、K230 在线、
+  执行器静止。设备/视觉缺失会在后续状态里超时或报错。
+  三趟循环只在**全自动模式**；人工调试模式启动的是旧的逐站取料流程。
+- 一键抓取/摆放：只要求 K230 在线、急停未锁存、没有流程在跑；
+  固件自动打开底盘/升降 EN，不检查标定确认/Z 零点；不会自己循迹。
 
 ---
 
-## 6. 编译与烧录
+## 8. 视觉与 K230
 
-```bash
-# 1. 进入 ESP-IDF 环境（Windows PowerShell）
-#    或使用 VS Code ESP-IDF 插件终端
+### 8.1 摄像头安装映射
 
-# 2. 目标芯片（本工程已配置为 esp32s3，可跳过）
-idf.py set-target esp32s3
+摄像头在车体上 **旋转 90°**：
 
-# 3. 编译
-idf.py build
+- 图像 X 偏差 `dx = cx - target_x` → 底盘前后（`Vy`）：
+  `dx<0`（画面左）→ 前进；`dx>0` → 后退。
+- 图像 Y 偏差 `dy = cy - target_y` → 底盘左右（`Vx`）：
+  `dy<0`（画面上）→ 右移；`dy>0` → 左移。
+- 远距 kp=2.0，最大 700 微步/秒；接近准星（|dx| 或 |dy| < 50px）kp=1.0、
+  最大 600 微步/秒（抑制麦轮惯性）。方向反了改 `VISION_SIGN_VY/VX` 或网页
+  `xsign/ysign`。
+- 视觉丢失 >250ms 停车；状态超时 24s 中止。
+- 进入物料识别时准星设为 `material_target_cx/cy`；圆环识别设为 `ring_target_cx/cy`。
 
-# 4. 烧录 + 串口监视（按实际端口修改）
-idf.py -p COM18 flash monitor
+### 8.2 识别搜索（仅盲走到站的物料站）
+
+- 偶发 1 帧 `detected`（尚未 stable）也记录方向，朝该方向小步 10mm / 300 微步/秒
+  试探；提示 2s 内有效，每次检测给一步。
+- 无提示时十字微扫：左 25 → 回 → 右 25 → 回 → 前 30 → 回 → 后 30 → 回，
+  每步停 300ms 再识别。
+- 稳定 detected → 立即刹车转 `SOURCE_ALIGN`；8 步或总搜索 30s 仍无 → `ABORTED`。
+- 首次原地 `pick_once/pick_two` 不做搜索，只等原 12s 超时。
+
+### 8.3 K230 串口协议
+
+帧格式（CRC 只覆盖 `ver..payload`，不含同步字）：
+
+```
+A5 5A | ver 0x01 | type | seq | len | payload | CRC8(0x07)
 ```
 
-退出监视：`Ctrl + ]`。
-
-> **注意事项**
-> - 本工程使用 `driver/i2c_master.h`（新 I2C 驱动），要求 **IDF ≥ 5.2**；
->   IDF 6.x 已移除旧 `driver/i2c.h`，本工程无需修改。
-> - `sdkconfig` 已修改为 **FreeRTOS 1000Hz**、**1500K app 分区**（2MB Flash），
->   对应的 `sdkconfig.defaults` 也已提供，删除 sdkconfig 重新生成时不会丢失。
-> - 控制台已切到 **USB Serial/JTAG**（UART0 排针留给 K230 链路），
->   若 `idf.py monitor` 看不到日志，请确认使用的是开发板原生 USB 口。
-> - 若 Flash 实际是 4/8MB，可在 `idf.py menuconfig → Serial flasher config` 调大。
-
----
-
-## 7. Web 调试台使用
-
-1. 上电后串口会打印 Wi-Fi 连接过程与 IP，例如：
-   `I (xxxx) wifi: connected! open http://192.168.1.23/`
-2. 手机/电脑连同一个路由器，浏览器打开该 IP。
-3. **连接失败时**：串口会打印断开原因（如 `NO_AP_FOUND`、`4WAY_HANDSHAKE_TIMEOUT`），
-   连续失败 5 次会自动扫描并列出周围 2.4GHz AP（SSID/RSSI/信道），便于判断是
-   SSID 写错、路由器只开 5GHz 还是信号太弱。
-4. **兜底热点**：固件始终开启 AP `mecanum-car`（密码 `mecanum123`）。
-   即使路由器连不上，也可以手机直连该热点，打开 **http://192.168.4.1/** 调试。
-5. 页面每 **50ms** 轮询 `/api/status`，实时显示：
-   - 8 路电压条、阈值线、黑白判定
-   - 底盘/升降 EN 状态、四种轮速、采样序号、升降位置 `zpos`
-   - 舵机当前角度、Wi-Fi 状态
-6. “取料装盘”卡片每 **200ms** 轮询 `/api/competition`，显示状态机、已装盘数量、
-   Z 与盘位零点有效性、K230 在线/模式、视觉坐标与置信度。
-7. 识别到物料时，“取料装盘”卡片会用文字提示**该往哪边移动多少**，例如
-   `物料：红色 · 需向右 1.2 cm、向前 0.6 cm · 偏差 40,-20 px`；
-   进入容差后显示 `已对准，可以抓取`。像素→毫米比例由
-   `app_config.h` 的 `VISION_MM_PER_PX`（默认 0.30 mm/px）标定，
-   方向正负由比赛配置里的 `vision_x_sign/vision_y_sign` 决定。
-
-操作说明：
-
-- **方向键**：按住持续运动，松开立刻停止；中间 ■ 为急停。
-  方向键只决定方向，实际轮速由 **底盘航速** 滑块（默认 2400 微步/秒 = 150 整步/秒）决定。
-- **底盘航速 / 升降速度**：两个实时滑块，底盘 800~4800、升降 1600~10000 微步/秒，
-  手动遥控、循迹基础航速、M5 升降同时生效。界面同时显示微步与整步换算值。
-- **手动 / PID 循迹**：一键切换模式。
-- **底盘 EN / 升降 EN**：独立开关，关闭即释放力矩；自动比赛要求两路都打开。
-- **升降点动**：按“单次点动步数”单步上升/下降（默认 500 微步），
-  不再按住连续走；限位与速度仍由 `z_min/z_max` 和升降速度控制。
-- **舵机**：CH0 与 CH8 是 180° 位置舵机。滑块/±1/滚轮只设定目标角度，
-  点 **“确认运动到该角度”** 后才开始转动。**CH0 底座**按约 **33°/s**
-  （每 30ms 1°）慢速缓动，减小车体晃动；**CH8 夹爪**保持原来的快速响应。
-- **CH0 底座**：`bstow/bpick/bplace` 是**真实角度 0~180°**；
-  `bms` 是缓动完成后的额外稳定等待。
-- **CH8 夹爪**：`gopen/gclose` 是**张开/夹紧的真实角度 0~180°**；
-  张/合方向反了就对调 gopen 与 gclose。`gzmin` 是**闭爪零位下限**，
-  所有命令（含自动流程）都不会低于它，防止夹爪顶死/堵转。
-- **夹爪零位标定**：上电/重新装配后，先用 CH8 滑块把夹爪带到机械闭爪位置，
-  点“把当前角度设为闭爪零位（下限）”；网页会显示“闭合方向：角度减小/增大”，
-  按提示把 gclose 调到零位附近。零位写入 NVS，掉电保留。
-- **夹爪开合角度**：在“标定流程 ③ 夹爪”里，填目标角度 → **确认执行** →
-  到位后 **确定保存**；张开/夹紧各做一次，立即写入 Flash。调乱了可点
-  **“恢复默认夹爪标定（120/60/0）”**。
-- **物料盘 1/2/3 号**：在“标定流程 ⑤ 物料盘”里，填目标角度 → 确认执行 →
-  到位后确定保存；三个角度分别做一次。
-  ⚠ 三个角度必须不同，且不能等于赛道取料位 0°。
-- **升降点动**：网页可按指定微步数单步上升/下降（默认 500 微步），
-  限位与速度仍由 `z_min/z_max` 和升降速度控制。
-- **阈值 4.00~5.00V（步进 0.01V）/ 极性 / PID / 加速度**：实时生效。
-- **参数保存**：PID、阈值、极性、探头顺序、加速度、底盘/升降速度与
-  中位校准修改后约 **2 秒自动写入 NVS**；也可点 PID 卡片里的“立即保存到 Flash”。
-  **机械臂/舵机标定**（工位上/下/中、底座角、夹爪开/合、物料盘角度）
-  由“保存全部标定”整体确认并写 Flash，上电自动恢复。
-- **标定流程（新排版）**：网页上方四张卡：
-  - **取料装盘**：启动/中止、已装进度、执行顺序流程图、视觉提示；
-    **“⚡ 一键应用标定”** 会保存并确认标定、保存调参、切全自动、
-    把当前最高点设为 Z 零点（**不启动**）；
-    **“⚡ 一键抓取（单个物料）”** 假设车已停在物料前，自动：
-    收臂到 90°/Z 最高 → 底座 0° → K230 识别 → 用遥控同款 `vx/vy`
-    速度对位 → 下降到工位下 → 张开夹爪 → 夹紧 → 装盘 → 回 90°/Z 最高，
-    只抓 1 个。需要底盘/升降 EN、标定确认、Z 零点、K230 在线；底盘只在
-    `SOURCE_ALIGN` 阶段平滑平移，卡在 `SOURCE_IDENTIFY` 说明没识别到物料；
-    “人工调试”折叠区放模式切换、里程、K230 识别、执行/跳过。
-  - **标定流程**：按 1~14 的流程顺序排成竖向流程图。Z 行填**点动步数**后点
-    **▲上升 / ▼下降**（回车=上升、填负数回车=下降）；舵机行填**目标角度**后
-    回车或点“确认执行”。到位后点“确定保存”写入该项（立即写 Flash）。
-    视觉区可调 K230 准星 X/Y 与区域半宽；点 **“进入准星调节模式”** 后，
-    **A/D 左右、W/S 上下、Q/E 大小、Esc 退出**，K230 屏幕实时显示移动和缩放。
-  - **K230 翻转（网页）**：视觉区只有“左右翻转 / 上下翻转”按钮；K230 收到后
-    回传实际状态，网页和 K230 屏幕都会显示。阈值/ROI/过滤固定在
-    `servo_align.py` 顶部，ESP 不再下发，也不会覆盖本地参数。
-    视觉对位硬限 **900 微步/秒**；工位下/工位中必须低于工位上，
-    否则一键抓取/启动会拒绝并提示重新标定。
-  - **参数汇总**：把已保存的工位上/下/中、底座角、物料盘角、夹爪角、底盘距离、
-    视觉/高级参数、当前位姿和位姿记录列成可复制的文本。
-  - **手动调试 / 位姿记录**：底座/夹爪角度和 Z 点动集中在一个卡片；
-    **“一键回零”**先把 Z 升到工位上，再转底座 90°；
-    **“记录当前位姿”**保存底座/夹爪/Z 到列表，标定“确定保存”也会自动追加；
-    列表同步到参数汇总。位姿记录保存在浏览器 localStorage，换浏览器或清缓存会丢。
-
-### 7.1 标定流程使用顺序
-
-1. **机械低速点动**：确认升降、底座、夹爪方向正确。
-2. **步骤 1 工位上**：Z 行填步数 → 点 **▲上升** 到最高点 → 确定保存；
-   再点“把当前设为工位上 / 零点”，点“设为最高点”。
-   工位上为 0，之后向下动作都是负数。
-3. **步骤 2 0°**：底座行填 0 → 回车/确认执行 → 等缓动到位 → 确定保存。
-4. **步骤 3 工位下**：Z 行填步数 → 点 **▼下降** 到刚好夹料 → 确定保存；
-   再点“把当前设为工位下 / 最低点”。
-5. **步骤 4/5 夹爪**：张开、夹紧各一次：填角度 → 回车/确认执行 → 确定保存；
-   需要时点“把当前设为闭爪零位（下限）”。
-6. **步骤 6 升回工位上**：Z 行填步数 → ▲上升（纯移动，不保存）。
-7. **步骤 7 物料盘 1 号**：填角度 → 执行 → 确定保存。
-8. **步骤 8 工位中**：Z 行填步数 → ▼下降 → 确定保存。
-9. **步骤 9~13**：松开 → 升回工位上 → 盘 2 号 → 升回 → 盘 3 号 → 升回；
-   盘 2/3 的角度分别确定保存。
-10. **步骤 14 收臂位 90°**：填 90 → 执行 → 确定保存。
-11. **补充 · 底盘距离 / 视觉定位 / 高级参数**：按实测填值。
-12. **保存全部标定**：点页面最下方按钮，等价 `/api/competition/config?confirm=1`。
-13. **打开 EN → 启动**：底盘与升降 EN 都打开，点“▶ 启动取料装盘（3 个）”。
-14. **急停**：任何时候点“■ 急停（全部停止）”（`/api/estop`）；
-    急停会作废 Z 零点，需重新标定步骤 1~3。
-    “■ 全局中止”是平缓停车 + 中止比赛，不锁存。
-
-> 自动比赛运行期间，手动运动/舵机/调速/标定接口会返回 **409 Conflict**；
-> `start / abort / z_zero / confirm` 不受此限制。
-
----
-
-## 8. HTTP API（全部 GET，成功返回 `{"ok":1}`）
-
-| 接口 | 参数 | 说明 |
+| type | 方向 | payload |
 |---|---|---|
-| `/api/status` | — | 完整状态 JSON |
-| `/api/move` | `vx` `vy` `w` | 手动方向指令（只决定方向/比例，峰值归一化到底盘航速），非零时自动切手动模式 |
-| `/api/mode` | `m=0\|1` | 0 手动，1 循迹 |
-| `/api/en` | `chassis=0\|1` `lift=0\|1` | 1 = 锁轴使能 |
-| `/api/lift` | `v` | 升降连续点动，只取符号（正=上升/负=下降），速度由 `lift_speed` 决定 |
-| `/api/lift_step` | `steps=±N` | 升降单次定步点动 N 微步，受 `z_min/z_max` 限制 |
-| `/api/servo` | `ch` `a` | CH0：目标角度 0~180° 慢速缓动；CH8：目标角度 0~180° 快速响应 |
-| `/api/line` | `th` `inv` `rev` `kp` `ki` `kd` `om` `accel` | 阈值/极性/探头顺序/PID/转向上限/加速度 |
-| `/thresh` | `th`（或 `v`） | 黑白阈值 0.0~5.0V（网页滑块只开放 4.00~5.00V，步进 0.01V） |
-| `/speed`（别名 `/api/speed`） | `chassis` `lift` | 底盘 800~4800、升降 1600~10000 微步/秒，立即生效 |
-| `/servo_pulse` | `ch` `speed_angle` `duration_ms` `stop?` | 连续舵机定时点动，到点回中位 |
-| `/servo_center` | `ch` `a` | 校准连续通道停止值（当前已无连续通道，保留接口） |
-| `/servo_stop` | `ch` | 停止连续舵机（取消点动并回中位） |
-| `/api/stop` | — | 平滑停车 + 取消舵机点动 + 中止自动比赛（不锁存） |
-| `/api/estop` | — | **急停锁存**：立即停脉冲/底盘/升降/舵机并中止比赛；运动接口返回 423 |
-| `/api/estop/clear` | — | 解除急停锁存，恢复手动控制 |
-| `/settings` | `save=1` | 立即把 PID/阈值/速度/舵机校准写入 NVS（平时约 2s 自动保存） |
-| `/api/competition` | — | 比赛状态 JSON（状态机、零点、K230、视觉、标定） |
-| `/api/competition/cmd` | `cmd=start\|pick_once\|abort\|resume\|skip\|execute\|z_zero\|z_set_min\|z_set_max\|z_reset\|confirm\|gripper_open\|gripper_close\|gripper_zero\|gripper_reset\|tray_angles\|reticle`（也接受 `action=` 别名）；`tray_angles` 可带 `tray0/tray1/tray2`；`reticle` 可带 `x/y/size/save` | `pick_once` 假设车已在物料前，自动 0°→识别→对位→抓取一个后结束；`z_set_min/max` 把当前 Z 记为上下限（动作 Z 超出会自动夹紧）；`z_reset`/`gripper_reset` 恢复默认标定；`tray_angles` 保存固定物料盘槽位角度；`reticle` 实时设置 K230 准星（`save=0` 只改内存，适合 A/D 连续微调；默认写 Flash） |
-| `/api/competition/config` | `ztrans zpick ztray zplace zmin zmax bstow bpick bplace gopen gclose gzmin tray0 tray1 tray2 bms gms lsps mcx mcy rcx rcy tol minconf maxiter xsign ysign nudge asps senter sstep sexit tenter tstep sblack sconfirm sclear srearm sinterval`，可选 `confirm=1` | 保存标定并可选确认（自动写 Flash） |
-| `/api/competition/teach` | `step=bstow\|bpick\|btray\|bplace\|tray0\|tray1\|tray2\|gopen\|gclose\|gzmin\|ztrans\|zpick\|ztray\|zplace`；可选 `mode=delta&ddeg=±角度` 或 `mode=delta&dsteps=±微步` | 把当前底座/夹爪角度或升降位置记录到该步骤并写 Flash；网页标定使用默认的绝对模式 |
-| `/api/k230` | 无参数读取翻转状态；带 `hm=0\|1&vm=0\|1` 修改并保存 | 只控制 K230 左右/上下翻转；独立 NVS，发送 `FLIP` 后由 K230 回传 `FLIP_STATE`。阈值/ROI 固定在 K230 脚本顶部 |
+| `0x01` COMMAND | ESP→K230 | 1 字节模式：0 IDLE / 1 MATERIAL / 2 RING / 3 TRAY |
+| `0x02` HEARTBEAT | 双向 | 空，500ms |
+| `0x03` ACK | K230→ESP | `seq, mode` |
+| `0x04` TARGET | ESP→K230 | 6 字节：x/y/region 各 uint16 LE |
+| `0x05` CONFIG | — | **已废弃**，编号保留不复用 |
+| `0x06` FLIP | ESP→K230 | 1 字节：bit0 左右翻转，bit1 上下翻转 |
+| `0x07` FLIP_STATE | K230→ESP | 1 字节：当前翻转状态 |
+| `0x10` DETECTION | K230→ESP | 11 字节：mode/color/flags/cx/cy/area/conf/reserved |
 
-示例：
+- flags：bit0 detected / bit1 stable / bit2 inside（准星方框内）。
+- ESP 心跳每 500ms 重发 TARGET 和 FLIP；K230 复位后自动恢复。
+- 结果新鲜度 400ms，链路在线判定 1500ms。
+- C 侧接收上限 `VISION_MAX_PAYLOAD=64`；通用 `protocol.py` 为 32；
+  当前实际帧最大 11 字节，现役 servo_align 允许 ≤64。
 
-```bash
-curl "http://192.168.1.23/api/move?vy=0.4&vx=0&w=0"
-curl "http://192.168.1.23/thresh?th=4.00"
-curl "http://192.168.1.23/speed?chassis=450&lift=400"
-curl "http://192.168.1.23/api/line?kp=1.2&kd=0.05"
-curl "http://192.168.1.23/servo_pulse?ch=8&speed_angle=60&duration_ms=500"
-curl "http://192.168.1.23/servo_pulse?ch=4&speed_angle=60&duration_ms=500"
-curl "http://192.168.1.23/api/competition/config?confirm=1&nudge=3&tol=8"
-curl "http://192.168.1.23/api/competition/cmd?cmd=z_zero"
-curl "http://192.168.1.23/api/competition/cmd?cmd=start"
-curl "http://192.168.1.23/api/stop"
-```
+### 8.4 K230 端入口
+
+- **现役 DNK230D：`k230/servo_align.py`**（UART1 / GPIO40/41、VGA 640×480、ST7701）。
+- `k230/main.py + protocol.py + vision.py + config.py`：通用 QVGA 320×240 / UART2 版本，
+  支持 COMMAND/HEARTBEAT/ACK/DETECTION，不支持 TARGET/FLIP；仅作参考。
+- `k230/from_Gemini.py`：历史参考脚本，无任何代码导入，不参与部署。
+- 若切到通用 QVGA 版本，默认准星要从 320/240 改为 160/120。
 
 ---
 
-## 9. 调试建议
+## 9. Web 调试台
 
-1. **先确认方向**：抬空车，在手动模式逐个方向测试；若某个轮子反向，
-   修改 `app_config.h` 的 `dir_invert` 或调用 `stepper_set_dir_invert()`。
-2. **确认传感器极性**：观察 8 路电压条，黑线压在探头上时电压升高则勾选
-   “黑线为高电平”，否则保持默认。
-3. **确认探头顺序**：若实际安装是 8 号在最左，勾选“探头安装顺序反转”，
-   否则循迹会朝反方向纠偏。
-4. **阈值**：滑块覆盖 **4.00~5.00V**（步进 0.01V，默认 4.00V），放在黑白电压中点。
-   若默认 4.00V 下 8 路几乎全判为黑线，说明探头白底电压低于 4V，
-   请勾选"黑线为高电平"或换用合适的探头供电。ADS1115 始终是 ±6.144V 量程。
-5. **循迹调参**：默认 `Kp=0.60, Kd=0.15, ω≤1.5 rad/s`，且转向有 6 rad/s² 斜率限制。
-   若仍过冲，先降 `Kp` 或 `ω` 上限；若纠偏太慢，再小幅加 `Kp`/`Kd`。
-   底盘响应不够时提高加速度（默认 19200 微步/秒²）。
-6. **工位横线检测**：先用网页观察 8 路黑白判定，确认整条横线能让至少
-   `sblack` 路（默认 6）同时变黑，且左右半区都有黑探头；再调 `sconfirm`、
-   `srearm`、`sinterval`，避免普通弯道误触发。
-7. **视觉对位**：K230 摄像头在车体上旋转 90° 安装——图像 X（左右）→ 底盘前后，
-   图像 Y（上下）→ 底盘左右；`dx<0` 前进、`dy<0` 右移（负反馈）。
-   对位用与手动遥控相同的 `vx/vy` 速度控制：远距硬限 **900 微步/秒**，
-   接近准星（|dx| 或 |dy| < 50px）时增益减半、限速 **600 微步/秒**，抑制麦轮超调；
-   `xsign/ysign` 仍可用于反极性。
-8. **比赛前**：确认 K230 `DEBUG_UART_LOG=False`、两路 EN 打开、所有执行器静止、
-   Z 与盘位零点有效、标定已确认；启动后不要再用手机发手动指令。
-9. **发热**：不运动时关闭两路 EN，DRV8825 会释放力矩。
+### 9.1 页面结构（调试优先）
+
+- **顶部状态条**：连接/IP/延迟、底盘模式、急停、K230、比赛状态、Z、黑线数、里程。
+- **快捷调试卡**：常用动作直达；按钮置灰跟随对应原按钮。
+- **分区导航**：取料装盘 / 运动控制 / 循迹 PID / 机械臂舵机 / 手动调试 / 标定 / 参数。
+- **调试日志**：右下角可展开；记录命令成功/失败、错误消息、比赛状态切换；
+  高频遥测不记录。所有卡片的长说明默认折叠。
+- 页面顺序：快捷 → 取料装盘 → 运动控制 → 循迹 PID → 机械臂舵机 → 手动调试 →
+  标定流程 → 参数汇总。
+
+### 9.2 常用操作
+
+- **方向键**：按住持续运动，松开立即停止；只给方向，实际轮速由“底盘航速”决定。
+- **底盘航速 / 升降速度**：实时滑块，界面同时显示微步与整步换算。
+- **手动 / PID 循迹**：一键切换；纯循迹遇到横线自动停车并回手动。
+- **PID 调参卡**：8 路探头条上方显示**左/右**（勾选“探头安装顺序反转”时左右互换）；
+  `err` 徽标显示**偏左/偏右/居中**，并提示修正方向。
+  拖动或松开滑块会立即下发；也可点 **“⚡ 应用 PID（立即生效）”**。
+  PID 只在“PID 循迹”模式下参与控制；手动模式只保存参数不影响轮速。
+- **EN 开关**：底盘/升降独立；关闭即释放力矩。
+- **升降点动**：按输入步数单步上升/下降（默认 500 微步）。
+  手动/标定移动**不受软限位阻挡**；比赛内部动作仍走带限位接口。
+- **一键到工位**：标定卡片和手动卡片都有“工位上 / 工位下 / 工位中 / 靶区放置”
+  按钮，按已保存的 Z 直接定步到位；不会修改标定值。
+  前端发送的是**绝对目标 Z**，由固件按实际当前位置计算差值，避免网页旧 `zpos`
+  导致相对步数方向算反。工位下/中若未低于工位上，按钮会提示先重新标定。
+- **Z 零点**：只有点“把当前设为工位上/零点”才会把当前位置定为 0。
+  保存其它工位不会改零点；若新工位超出旧限位，保存时会自动扩展 `z_min/z_max`。
+- **舵机**：滑块/±1/滚轮只设目标，点“确认运动到该角度”才慢速转动。
+- **急停**：顶部按钮或运动卡片按钮；锁存后需显式“解除急停”。
+
+### 9.3 标定流程（1~10 步）
+
+单位：Z 是 **1/16 微步**（16 微步 = 1 整步）；舵机是绝对角度 0~180°。
+“确认执行”后才运动；“确定保存”才写入 Flash。
+
+1. 上电/底座 90°/升到最高点（工位上）：Z 行 ▲ 上升 → 确定保存；
+   点“把当前设为工位上/零点”；点“设为最高点”。
+2. 底座转到 **0°（赛道取料位）** → 确定保存。
+3. 下降到工位下（刚好夹料）→ 确定保存；点“设为工位下/最低点”。
+4. 夹爪张开 → 确定保存。
+5. 夹爪夹紧 → 确定保存；可设闭爪零位。
+6. 升回工位上（纯点动，不保存）。
+7. 转到**物料盘唯一标定槽**（`tray_angles[0]`，示例 102°）→ 确定保存。
+8. 下降到工位中（盘面）→ 确定保存。
+9. 松开夹爪 + 升回工位上（纯移动）。
+10. 转回收臂位 90° → 确定保存。
+
+> 三趟流程只用 `tray_angles[0]` 这一个槽位；`tray_angles[1]/[2]` 保留在配置里
+> 仅给一键调试/旧流程用，网页不再单独标定。
+
+补充项：三趟盲走距离、站点后忽略距离、视觉基准/容差、K230 翻转、高级参数。
+其中**靶区放置 Z**（`zplace`）在高级参数里填，不得高于工位上（可相等），三趟靶区放置用它。
+**站点后盲走忽略**（`signore`，默认 300mm）在“三趟盲走距离”组里填：
+取/放回线后直行该距离，跳过同一区域第 2、3 条横线；0 表示关闭。
+最后点“保存全部标定”（等价 `/api/competition/config?confirm=1`）。
+
+#### 巡线 → 第 1 个物料盲走
+
+- **从巡线向右走多少 mm** → `source_side_mm`（正 = 右移）。
+- **向右走完后再往前走多少** → `source_forward_mm`（mm）。
+- 两项都为 0 时回退旧的 `source_enter_mm`（纯前进）。
+- 填好后可直接点 **“✔ 确认执行：向右 sside mm → 向前 sfwd mm”**：
+  先保存这两项到 Flash，再先向右、再向前各走一段；可只填其中一项。
+
+#### 三趟源站间距 `source_step_mm`
+
+1. 车停在 1 号物料处，点“在 1 号物料处里程清零”；
+2. 手动遥控到 2 号物料处；
+3. 点“到 2 号物料后记录里程 Y 为间距”，把里程 Y 写入 `source_step_mm` 并保存。
+   第 3 个物料应位于 2×该间距处；靶区对应间距用 `tstep`。
+
+#### 三趟源站 / 靶区距离
+
+网页“补充 · 三趟盲走距离”里标定：
+
+- **源站第一件**：优先 `sside`（右移 mm）+ `sfwd`（前进 mm）；两项都为 0 时用
+  `senter`（纯前进 mm）。
+- **源站间距**：高级参数里的 `sstep`（`source_step_mm`，正=前进）。
+- **靶区第一件**：`tenter`（`target_enter_mm` mm）；**靶区间距**：`tstep`
+  （`target_step_mm` mm）。
+
+第 n 趟（n=1/2/3）：
+
+```
+源站盲走 = 源站第一件 + (n-1) × sstep
+靶区盲走 = tenter + (n-1) × tstep
+```
+
+建议先手动把车停在横线后，分别量到第 1 个物料/圆环与第 2 个物料/圆环的距离，
+得到“第一件”和“间距”，填入后点“保存盲走参数到 Flash”。
+
+#### 重要限制
+
+- **工位下/工位中必须低于工位上**（`zpick/ztray < ztrans`）；
+  若录成相等或更高，网页会警告，三趟启动也会拒绝。
+- 三趟只用 `tray_angles[0]`；该角度不要等于赛道取料位 0°，否则旋转无意义。
+  其余 `tray_angles[1]/[2]` 仅保留给一键调试。
+- 实际标定值以网页“参数汇总”为准，不要直接看代码默认值。
+
+### 9.4 保存与恢复
+
+- PID/阈值/极性/加速度/速度/舵机中位：约 2s 防抖写 NVS；也可“立即保存到 Flash”。
+- 机械臂/舵机标定：`tuning/comp`，保存时同时记录确认状态。
+- “参数汇总”可复制全部标定；“标定文本导入”直接粘贴这段 `key = value` 文本
+  （自动映射 `z_ground_pick`、`tray_angles[0]`、`station.min_black` 等写法）。
+  Z 零点仍需按当次物理姿态重设。网页不再生成/要求 JSON 数组。
+- 位姿记录保存在浏览器 `localStorage`（`armPoseLogV1`），换浏览器/清缓存会丢。
+
+---
+
+## 10. HTTP API
+
+全部为 GET，返回 JSON（`{"ok":1}` 表示成功；错误为 `{"ok":0,"msg":...}`）。
+完整注册路由见 `main/web_server.c` 的 `uris[]`。
+
+| 路径 | 作用 / 主要参数 |
+|---|---|
+| `/` | 调试台页面 |
+| `/api/status` | 遥测：模式、速度、EN、阈值/PID、8 路电压与黑白、舵机、Z、轮步、急停、WiFi |
+| `/api/move?vx&vy&w` | 手动速度（400ms 看门狗） |
+| `/api/mode?m=0/1` | 手动 / PID 循迹 |
+| `/api/en?chassis&lift` | 底盘/升降使能 |
+| `/api/lift?v=` | 升降点动（只取符号） |
+| `/api/lift_step?steps=` | 升降定步 |
+| `/api/servo?ch&a=` | 位置舵机绝对角度 |
+| `/api/servo_pulse?ch&speed_angle&duration_ms&stop` | 连续舵机定时点动 |
+| `/servo_center?ch&a=` | 舵机中位校准 |
+| `/servo_stop` | 取消全部舵机点动 |
+| `/api/line?kp&ki&kd&om&accel&inv&rev&base&th` | PID/加速度/极性/顺序/基础航速/阈值 |
+| `/thresh?th=` | 黑白阈值 |
+| `/speed?chassis&lift`（别名 `/api/speed`） | 底盘/升降速度 |
+| `/api/stop` | 停止运动 |
+| `/api/estop` / `/api/estop/clear` | 急停锁存 / 解除 |
+| `/api/competition` | 比赛状态/配置/视觉/翻转/里程 |
+| `/api/competition/cmd?cmd=...` | 启动/中止/抓取/摆放/标定/托盘/夹爪/里程等命令 |
+| `/api/competition/config?...&confirm=1` | 保存机械臂/视觉/盲走/站点配置 |
+| `/api/competition/teach?step=...` | 示教当前角度/Z 到指定项 |
+| `/api/k230?hm&vm` | K230 左右/上下翻转 |
+| `/settings?save=1` | 立即保存调参 |
+
+`cmd` 常用值：`start`、`abort`、`pick_once`、`pick_two`、`place_start`、
+`z_zero`、`z_reset`、`z_set_min`、`z_set_max`、`debug&on=0/1`、`execute`、
+`resume`、`vision`、`odom_reset`、`step_from_odom`、`reticle`、`tray_*`、
+`gripper_open/close/reset/zero`。
+
+---
+
+## 11. 参数 / 持久化
+
+### 11.1 关键默认值
+
+- **Z**（微步）：运输 0、地面抓取 96000、盘内 40000、靶区放置 96000；
+  软限位 -160000 ~ 160000；最小行程 1600。
+  三趟流程要求 `z_ground_pick / z_tray` **低于**工位上；
+  `z_ground_place` 不得高于工位上（允许相等，例如放料位就在运输高度）。
+- **底座**：`base_stow=90`、`base_pick=0`、`base_tray=180`、`base_place=0`；
+  `tray_angles={96,140,180}`。
+- **夹爪**：张开 120、夹紧 60、零位下限 0。
+- **稳定/速度**：`base_settle_ms=700`、`gripper_settle_ms=300`、
+  `lift_speed_sps=6400`。
+- **视觉**：`material_target=320/240`、`ring_target=320/240`、容差 8px；
+  `align_speed_sps=700`（合法 700~10000，视觉对位夹紧 700）；
+  `align_nudge_mm/max_align_iterations` 保留字段，当前速度对位不用。
+- **三趟盲走**：`source_side_mm=0`、`source_forward_mm=0`、
+  `source_enter_mm=150`、`source_step_mm=150`；
+  `target_enter_mm=150`、`target_step_mm=150`。
+  第 n 趟源站 = 第一件距离 + (n-1)×`source_step_mm`；
+  靶区 = `target_enter_mm` + (n-1)×`target_step_mm`。
+  `station_ignore_mm=300`：取/放回线后直行忽略同区域第 2/3 条横线的距离，
+  物料区/靶区共用；0 关闭。
+  `source_exit_mm` 只保存/校验，不参与动作（回线用反向盲走）。
+- **靶区放置**：三趟复用 `UNLOAD_AND_PLACE`，高度用 `z_ground_place`、角度用
+  `base_place`，放完收臂到 90°。`z_ground_place` 需在网页高级参数里标定，
+  且不得高于工位上（`z_transport`，可相等），否则完整比赛拒绝启动。
+
+### 11.2 NVS（命名空间 `tuning`）
+
+| key | 内容 | 版本 |
+|---|---|---|
+| `blob` | PID/阈值/极性/加速度/底盘与升降速度/舵机中位 | v2（v1 自动迁移） |
+| `comp` | 机械臂+舵机+视觉+盲走+站点标定/确认状态 | v17（v14/v15/v16 自动迁移） |
+| `k2flip` | K230 左右/上下翻转 | v1 |
+| `k230vis` | 旧版 K230 阈值 blob，**已不再读写**，可忽略 | 旧 |
+
+- 急停会使 Z 零点失效；重新启动前要重新“设工位上/零点”。
+- 网页“确定保存”立即写 `comp`。
+
+---
+
+## 12. 已知问题 / 待办
+
+1. **无自动化测试**：验证靠编译 + 台架/实车；协议与状态机靠静态审查。
+2. **全开环**：无编码器，位置=指令脉冲；轮子打滑/丢步无反馈，Z 轴依赖人工零点。
+3. **软件脉冲上限 10kHz**：1/16 细分下极速约 0.64m/s。
+4. **循迹丢线不停车**：保持上次转向继续前进；断线/反光有冲出去风险（比赛连续性取舍）。
+5. **K230 多入口并存**：servo_align.py 为现役；main.py（QVGA/UART2）与
+   from_Gemini.py（历史参考）仍在仓库。切通用版时注意准星 160/120。
+6. **托盘部分配置未接线**：`tray_speed_angle/tray_index_ms/tray_soft_ms/tray_vision_*`
+   等字段目前只保存/校验/上报，固定物料盘方案不使用；`tray_controller_configure()`
+   已删除。CH4 调试分度命令仍保留。
+7. **`tray_angles[0]` 文案 96° vs ≈102°**：代码默认 96，部分注释/网页写 ≈102；
+   以网页“参数汇总”/NVS 实车标定为准。
+8. **Web 无鉴权、全 GET**：只适合隔离局域网/热点；公网暴露需加 POST/Token/CSRF。
+9. **单网络**：仅一个 SSID + AP 兜底，不支持多 AP 记忆。
+10. **升降动作超时**：低速 1600 微步/秒下 Z 行程较长，极端配置可能触及 180s 超时。
+11. **三趟回线是里程计反向盲走**：已把入站、视觉对位、搜索/提示位移计入；
+    但轮步开环推算仍会因打滑累积误差，首次实车要确认每次取/放后都能重新压到循迹线。
+12. **靶区盲走到位后不做十字搜索**：若圆环不在视野内，只等 12s 后
+    `VISION_TIMEOUT`；先把 `tenter/tstep` 标定准，必要时再扩展目标搜索。
+13. **三趟总时限已放宽到 600s**（`COMPETITION_RUN_LIMIT_MS`）：3 次取 + 3 次放 +
+    6 段盲走 + 循迹在默认速度下可能超过 6 分钟。若赛规只有 6 分钟，需提高
+    `asps`（盲走速度，视觉对位仍夹紧 700）/升降速度，或按赛规把上限改回。
+14. **本次重构 + 三趟流程未做实车冒烟**：烧录后先做手动/循迹/急停/舵机/标定回归，
+    再用低速单趟验证源站→靶站→回线，最后跑三趟。
+
+---
+
+## 13. 快速定位
+
+| 想改什么 | 看哪里 |
+|---|---|
+| 引脚、I2C 地址、机械尺寸、速度默认值 | `main/app_config.h` |
+| 脉冲/加减速/定步 | `main/stepper.c` |
+| 手动/循迹/位置仲裁 | `main/chassis.c` |
+| PID、黑白判定、掩码 | `main/line_follow.c` |
+| 比赛流程/超时/默认标定 | `main/competition.c` |
+| 取放动作脚本 | `main/manipulator.c` |
+| 托盘槽位台账/调试分度 | `main/tray_controller.c` |
+| K230 协议/链路 | `main/vision_protocol.c`、`main/k230_link.c` |
+| HTTP 接口 | `main/web_server.c` |
+| 网页 UI | `main/web_page.h` |
+| 参数持久化 | `main/settings.c` |
+| K230 现场参数 | `k230/servo_align.py` 顶部 |
+
+---
+
+## 14. Git / 文件约定
+
+- 分支 `main`，远端 `origin`。
+- `build/`、`sdkconfig`、`sdkconfig.old`、`.bugfix/`、`.security/`、`main/photo.jpg`、
+  `.merkle-snapshot.json`、`codebase-structure.md` 均已忽略；不要提交本地生成物。
+- `k230/from_Gemini.py` 是已跟踪的历史参考脚本；如需修改，单独说明用途，不要与
+  现场功能改动混在一起。
+- 网页/固件改动后建议 `idf.py build`，再按第 9.3 节做一轮标定/动作回归。

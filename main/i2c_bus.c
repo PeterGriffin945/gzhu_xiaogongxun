@@ -118,11 +118,6 @@ esp_err_t tca_deselect(void)
     return i2c_master_transmit(s_mux, &mask, 1, I2C_TIMEOUT_MS);
 }
 
-bool tca_available(void)
-{
-    return s_tca_ok;
-}
-
 bool i2c_bus_lock(uint32_t timeout_ms)
 {
     if (s_mutex == NULL) {

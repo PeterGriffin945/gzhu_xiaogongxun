@@ -49,7 +49,7 @@ static const char *reason_name(uint8_t reason)
 static void log_scan(void)
 {
     /* 静态缓冲，避免扫描时占用 supervisor 任务栈 */
-    static wifi_ap_record_t records[8];
+    static wifi_ap_record_t records[WIFI_SCAN_MAX_AP];
     wifi_scan_config_t scan = { .show_hidden = true };
     esp_err_t err = esp_wifi_scan_start(&scan, true);
     if (err != ESP_OK) {
@@ -61,8 +61,8 @@ static void log_scan(void)
         ESP_LOGW(TAG, "scan: no AP found (check 2.4GHz band / antenna)");
         return;
     }
-    if (count > 8) {
-        count = 8;
+    if (count > WIFI_SCAN_MAX_AP) {
+        count = WIFI_SCAN_MAX_AP;
     }
     if (esp_wifi_scan_get_ap_records(&count, records) != ESP_OK) {
         return;
@@ -159,7 +159,7 @@ esp_err_t wifi_sta_init(void)
     if (sta_netif == NULL) {
         return ESP_FAIL;
     }
-    esp_netif_set_hostname(sta_netif, "mecanum-car");
+    esp_netif_set_hostname(sta_netif, WIFI_HOSTNAME);
 
     esp_netif_t *ap_netif = esp_netif_create_default_wifi_ap();
     if (ap_netif == NULL) {
@@ -191,9 +191,9 @@ esp_err_t wifi_sta_init(void)
     strncpy((char *)ap_cfg.ap.password, WIFI_AP_PASS,
             sizeof(ap_cfg.ap.password) - 1);
     ap_cfg.ap.ssid_len = (uint8_t)strlen(WIFI_AP_SSID);
-    ap_cfg.ap.channel = 6;
+    ap_cfg.ap.channel = WIFI_AP_CHANNEL;
     ap_cfg.ap.authmode = WIFI_AUTH_WPA2_PSK;
-    ap_cfg.ap.max_connection = 2;
+    ap_cfg.ap.max_connection = WIFI_AP_MAX_CONN;
 
     err = esp_wifi_set_mode(WIFI_MODE_APSTA);
     if (err != ESP_OK) {
