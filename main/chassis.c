@@ -42,6 +42,7 @@ static volatile int32_t s_lift_max_position;
 static portMUX_TYPE s_control_mux = portMUX_INITIALIZER_UNLOCKED;
 /* 循迹模式横线检测：单独一个检测器，检测到横线后停车并切回 MANUAL */
 static station_detector_t s_line_station;
+static bool s_line_station_enabled = true;
 static portMUX_TYPE s_station_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static float clampf(float value, float low, float high)
@@ -396,6 +397,16 @@ void chassis_stop(void)
     taskEXIT_CRITICAL(&s_control_mux);
 }
 
+void chassis_set_line_station_enabled(bool enabled)
+{
+    portENTER_CRITICAL(&s_station_mux);
+    s_line_station_enabled = enabled;
+    if (enabled) {
+        station_detector_reset(&s_line_station, esp_timer_get_time() / 1000);
+    }
+    portEXIT_CRITICAL(&s_station_mux);
+}
+
 void chassis_set_station_config(const station_detector_config_t *config)
 {
     if (config == NULL) {
@@ -480,8 +491,10 @@ static void chassis_task(void *arg)
 
                     uint8_t mask = line_follow_black_mask(volts);
                     portENTER_CRITICAL(&s_station_mux);
-                    station_hit = station_detector_update(&s_line_station, mask,
-                                                          seq, now / 1000);
+                    if (s_line_station_enabled) {
+                        station_hit = station_detector_update(&s_line_station, mask,
+                                                              seq, now / 1000);
+                    }
                     portEXIT_CRITICAL(&s_station_mux);
 
                     line_seq = seq;

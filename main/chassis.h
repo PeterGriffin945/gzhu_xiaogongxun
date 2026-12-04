@@ -53,6 +53,8 @@ void chassis_stop(void);
 
 /** 循迹模式下的横线检测参数；检测到横线会自动停车并切回 MANUAL。 */
 void chassis_set_station_config(const station_detector_config_t *config);
+/** 比赛流程自行处理站点时，临时关闭纯循迹的自动停车检测。 */
+void chassis_set_line_station_enabled(bool enabled);
 /** 以当前四轮计数为起点，计算此后的底盘位移（mm），用于盲走距离标定。 */
 void chassis_reset_odometry(void);
 void chassis_get_odometry(float *dx_mm, float *dy_mm);

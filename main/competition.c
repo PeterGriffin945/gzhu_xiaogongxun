@@ -158,6 +158,10 @@ static uint8_t s_blind_phase;   /* 0 = 先走 dx；1 = 再走 dy */
 static competition_state_t s_blind_next_state = COMPETITION_MANUAL;
 /* 回线后忽略横线的下一状态：取料后去靶区，放料后回源站 */
 static competition_state_t s_ignore_next_state = COMPETITION_SOURCE_TRAVEL;
+/* 取/放回零的 70/70 脱离动作刚结束：进入下一个 TRAVEL 后先按
+   station_ignore_mm 抑制站点检测，避免被本区域第 2/3 条横线再次拦停。 */
+static bool s_post_action_return;
+static bool s_station_ignore_active;
 
 /* 半自动调试抓取：无锁标志供 Web 手动命令查询，暂停计时不计入 6 分钟总时限 */
 static volatile bool s_debug_mode = (COMPETITION_AUTO_MODE == 0);
@@ -378,8 +382,11 @@ static void abort_locked(competition_error_t error)
     s_resume_crossing = false;
     s_pause_kind = DEBUG_STATION_NONE;
     s_z_zero_valid = false;
+    s_post_action_return = false;
+    s_station_ignore_active = false;
     manipulator_abort();
     chassis_stop();
+    chassis_set_line_station_enabled(true);
     tray_controller_abort();
     lu9685_pulse_stop_all();
     k230_link_set_mode(VISION_MODE_IDLE);
@@ -401,7 +408,10 @@ static void finish_locked(void)
     s_resume_pending = false;
     s_resume_crossing = false;
     s_pause_kind = DEBUG_STATION_NONE;
+    s_post_action_return = false;
+    s_station_ignore_active = false;
     chassis_stop();
+    chassis_set_line_station_enabled(true);
     lu9685_pulse_stop_all();
     k230_link_set_mode(VISION_MODE_IDLE);
 }
@@ -511,6 +521,17 @@ static bool enter_state(void)
             s_sensor_seq = ads1115_get_seq();
             s_sensor_changed_ms = now_ms();
             s_line_seen_ms = now_ms();
+            /* 比赛由自己的站点状态机停车，关闭纯循迹的自动停车，
+               避免它在回零后的横线上先把车停成 MANUAL、流程卡在 TRAVEL。 */
+            chassis_set_line_station_enabled(false);
+            if (s_post_action_return && s_config.station_ignore_mm > 0) {
+                /* 70/70 脱离后先循迹一段，不判横线：冲过本区域第 2/3 条线 */
+                s_station_ignore_active = true;
+                chassis_reset_odometry();
+            } else {
+                s_station_ignore_active = false;
+            }
+            s_post_action_return = false;
             chassis_set_mode(CHASSIS_MODE_LINE);
             break;
         case COMPETITION_SOURCE_PREP:
@@ -709,6 +730,18 @@ static void update_travel(bool source)
     } else if (now_ms() - s_line_seen_ms > COMPETITION_LINE_LOST_TIMEOUT_MS) {
         abort_locked(COMPETITION_ERROR_SENSOR);
         return;
+    }
+
+    /* 回零后的 70/70 已把车送回线附近；再循迹 station_ignore_mm，
+       期间不判站点，直接冲过本区域后续横线。 */
+    if (s_station_ignore_active) {
+        float dx = 0.0f, dy = 0.0f;
+        chassis_get_odometry(&dx, &dy);
+        if (fabsf(dx) + fabsf(dy) < (float)s_config.station_ignore_mm) {
+            return;
+        }
+        s_station_ignore_active = false;
+        station_detector_reset(&s_station, now_ms());
     }
 
     uint8_t mask = line_follow_black_mask(volts);
@@ -1196,6 +1229,7 @@ static void update_manipulator_state(bool source)
             /* 三趟：本趟只取 1 件。回零后按摄像头视野方向脱离：
                视野下（底盘左）-70mm → 视野左（底盘前）+70mm，再循迹去靶区。
                不要原路倒退：退到进站横线会再次触发抓取。 */
+            s_post_action_return = true;
             start_blind_move_xy(-COMPETITION_POST_ACTION_LEFT_MM,
                                 COMPETITION_POST_ACTION_FORWARD_MM,
                                 COMPETITION_TARGET_TRAVEL);
@@ -1238,6 +1272,7 @@ static void update_manipulator_state(bool source)
             }
             /* 摆放同理：回零后视野下（底盘左）-70mm → 视野左（底盘前）+70mm，
                再循迹回源站。不要原路倒退，否则会再次触发摆放/站点。 */
+            s_post_action_return = true;
             start_blind_move_xy(-COMPETITION_POST_ACTION_LEFT_MM,
                                 COMPETITION_POST_ACTION_FORWARD_MM,
                                 COMPETITION_SOURCE_TRAVEL);
@@ -1459,6 +1494,7 @@ esp_err_t competition_start(void)
     if (result == ESP_OK) {
         /* 清掉残留动作，自动打开底盘/升降 EN，直接进入比赛 */
         chassis_stop();
+        chassis_set_line_station_enabled(true);
         manipulator_abort();
         tray_controller_abort();
         lu9685_pulse_stop_all();
@@ -1477,6 +1513,8 @@ esp_err_t competition_start(void)
         s_place_mode = false;
         s_blind_arrived = false;
         s_search_moving = false;
+        s_post_action_return = false;
+        s_station_ignore_active = false;
         s_picked_count = 0;
         s_placed_count = 0;
         s_current_color = VISION_COLOR_UNKNOWN;
@@ -1529,6 +1567,8 @@ static esp_err_t start_pick_batch(uint8_t picks)
         s_place_mode = false;
         s_blind_arrived = false;
         s_search_moving = false;
+        s_post_action_return = false;
+        s_station_ignore_active = false;
         s_picked_count = 0;
         s_placed_count = 0;
         s_current_color = VISION_COLOR_UNKNOWN;
