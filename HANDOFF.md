@@ -2,7 +2,7 @@
 
 > 更新：2026-12-04
 > 分支：`main`；远端：`origin` = `ssh.github.com:PeterGriffin945/gzhu_xiaogongxun.git`
-> 最近代码提交：本次提交（一键摆放去掉二次确认，点击直接连续执行）
+> 最近代码提交：本次提交（一键摆放：K230 圆环对位 → 取料 → 盲走 → 再对位 → 回零）
 > 工作区：HANDOFF 本次更新后应无功能改动；`?? .security/`、`?? main/photo.jpg` 不要提交。
 
 ---
@@ -20,8 +20,8 @@
   靶环 `TARGET_*` 与 `UNLOAD_AND_PLACE` 保留但不会进入。
 - 网页：
   - “取料装盘”：启动/中止、一键应用标定、**一键抓取（单个物料，第二趟）**、
-    **一键抓取（两件，第一趟）**、**一键摆放物料**（点击后直接从托盘
-    连续取料放到 0° 地面）、人工调试折叠区、视觉提示、
+    **一键抓取（两件，第一趟）**、**一键摆放物料**（K230 对位圆环后
+    从托盘连续取料放到 0° 地面，放完回 90°）、人工调试折叠区、视觉提示、
     执行顺序流程图与“第 n/总数 / 盲走步进”进度提示。
   - “标定流程”：1~14 步竖向流程；每步可“确认执行/确定保存”；
     Z 用 ▲/▼ 点动，舵机填目标角度；回车=执行。
@@ -93,7 +93,7 @@ idf.py build
 idf.py -p COMx flash monitor
 ```
 
-最近构建：`helloworld.bin = 0xFC510`，0 warning / 0 error，app 分区剩余 33%。
+最近构建：`helloworld.bin = 0xFC930`，0 warning / 0 error，app 分区剩余 33%。
 
 > 本机 Git Bash 调用 PowerShell 时需 `Remove-Item Env:MSYSTEM`，否则 idf.py 会打印 MSys 警告。
 
@@ -217,24 +217,29 @@ ARM_STOW → SOURCE_PREP → SOURCE_IDENTIFY → SOURCE_ALIGN → SOURCE_PICK_LO
 
 ### 一键摆放物料（`cmd=place_start`）
 
-点击网页“一键摆放物料”后**立即连续执行**，不再等待二次确认：
+点击网页“一键摆放物料”后直接自动执行，不再需要二次确认：
 
 ```
 PLACE_READY：夹爪张开 → Z 工位上 → 底座 0°
+→ TARGET_IDENTIFY：K230 RING 识别圆环
+→ TARGET_ALIGN：与取料相同的视觉对位程序（同一套速度/符号）定位圆环中心
 → PLACE_ONE：按托盘角度“从小到大”选一个已装槽
    转底座到该槽 → 降 z_tray（工位中）→ 夹紧 → 升 z_transport（工位上）
    → 转回 base_place(0°) → 降 z_ground_pick（工位下）→ 松开
    → 升 z_transport
-→ 还有物料：直接进入下一件 PLACE_ONE（停在 0°/工位上）
-→ 放完：FINISHED（停在 0°/工位上）
+→ 还有物料：保持 0°/工位上，BLIND_MOVE(source_step_mm) 向前盲走
+   → TARGET_IDENTIFY/TARGET_ALIGN 重新定位下一个圆环 → PLACE_ONE
+→ 放完：PLACE_STOW 回收臂到 90° → FINISHED
 ```
 
 - 已装物料数/槽位来自取料时记录的托盘颜色台账；**启动时不会清空台账**。
-- 台账为空（例如取料后断过电）时回退第一趟的两个槽（1、2），不再拒绝启动。
+- 台账为空（例如取料后断过电）时回退第一趟的两个槽（1、2）。
 - 第一次摆放前按底座角度升序排好；两件时先取角度小的槽，再取另一个。
-- 启动只要求急停未锁存且没有流程在跑；自动打开底盘/升降 EN；
-  不检查标定确认、Z 零点、K230 在线。
-- 请先把车停到落点再点按钮；程序运行期间不要手动驾驶。
+- 两件之间的前向盲走距离复用 `source_step_mm`（网页高级参数里的物料间间距），
+  若要单独标定环间距，改这个值即可。
+- 启动要求 K230 在线、急停未锁存且没有流程在跑；自动打开底盘/升降 EN；
+  不检查标定确认、Z 零点。
+- 程序会自动驱动底盘对位圆环，运行期间不要手动干预。
 
 调试模式：循迹到横线停车（`DEBUG_PAUSE`），人工遥控/执行/跳过；
 `/api/competition/cmd?cmd=execute` 执行本站脚本。
@@ -280,6 +285,8 @@ vx = VISION_SIGN_VX * vision_y_sign * error_y * VISION_MM_PER_PX * kp / 1000;
 - 近距：`|dx|<50` 或 `|dy|<50` 时 `kp=1.0`，最大 600 微步/秒。
 - 视觉丢失 >250ms 立即停车；状态超时 24s 中止。
 - 如果实车方向反了：改 `VISION_SIGN_VY/VX`，或网页 `xsign/ysign` 填 -1。
+- 进入 `SOURCE_IDENTIFY` 时把 K230 准星设为物料 `mcx/mcy`；
+  进入 `TARGET_IDENTIFY`（含一键摆放的圆环对位）时切到圆环 `rcx/rcy`。
 
 ---
 

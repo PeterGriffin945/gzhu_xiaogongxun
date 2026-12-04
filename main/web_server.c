@@ -592,7 +592,7 @@ static esp_err_t competition_command_handler(httpd_req_t *req)
     } else if (strcmp(command, "place_start") == 0) {
         err = competition_place_start();
         if (err == ESP_ERR_INVALID_STATE) {
-            return send_err(req, "{\"ok\":0,\"msg\":\"摆放失败：急停未解除或已有流程在运行\"}");
+            return send_err(req, "{\"ok\":0,\"msg\":\"摆放失败：K230 未在线，或急停未解除/已有流程在运行\"}");
         }
     } else if (strcmp(command, "abort") == 0) {
         competition_abort(COMPETITION_ERROR_MANUAL_STOP);

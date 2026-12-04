@@ -291,7 +291,7 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
       <button id="pickTwo" class="primary" style="flex:1 1 0">⚡⚡ 一键抓取（两件）</button>
     </div>
     <div class="btnrow" style="margin:8px 0">
-      <button id="placeStart" class="primary" style="flex:1 1 100%">🧺 一键摆放物料（直接执行）</button>
+      <button id="placeStart" class="primary" style="flex:1 1 100%">🧺 一键摆放物料（K230 自动对位）</button>
     </div>
     <div class="btnrow" style="margin:10px 0">
       <button id="compStart" class="primary">▶ 启动取料装盘（3 个）</button>
@@ -307,10 +307,11 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
       抓满 2 个后结束；第二趟把车停到第 3 个物料前点“一键抓取（单个物料）”。<br>
       装盘顺序固定为<b>最里侧 → 外侧</b>：第一趟 3 号槽（180°）→ 2 号槽（140°），
       第二趟 1 号槽（≈102°），避免底座旋转碰到已放物料。<br>
-      <b>摆放</b>：先把车停到落点，点“一键摆放物料”后程序立即连续执行：
-      机械臂转到 0°、按<b>角度从小到大</b>从已装槽取料，放到 0° 地面，
-      再抬回工位上并继续下一件，直到全部放完。中途不需要再点确认。
-      摆放动作不使用 K230，也不需要标定确认/Z 零点。
+      <b>摆放</b>：点“一键摆放物料”后程序自动执行：
+      机械臂到 0°/工位上 → K230 识别圆环并视觉对位 → 按<b>角度从小到大</b>
+      从已装槽取料放到 0° 地面 → 保持 0°/工位上，向前盲走
+      <b>source_step_mm</b>（高级参数里的物料间间距）→ K230 再识别对位下一个圆环
+      → 取第二件摆放 → 机械臂回零位（90°）。中途不需要再点确认。
     </div>
     <div class="flow">
       <span class="node">收臂</span><span class="arw">→</span>
@@ -1942,10 +1943,20 @@ function renderComp(j) {
   if (j.running) {
     const n = Math.min(done + 1, total);
     if (placeMode) {
+      const step = (j.cfg && j.cfg.sstep) || 0;
       if (j.state === "PLACE_READY") {
         progressText = "机械臂正在转到 0°（夹爪张开 / Z 工位上）…";
+      } else if (j.state === "TARGET_IDENTIFY") {
+        progressText = `K230 识别圆环中…（第 ${n}/${total} 件）`;
+      } else if (j.state === "TARGET_ALIGN") {
+        progressText = `圆环视觉对位中…（第 ${n}/${total} 件）`;
+      } else if (j.state === "BLIND_MOVE") {
+        progressText = `保持 0°/工位上，${step >= 0 ? "前进" : "后退"}` +
+          ` 盲走 ${Math.abs(step)} mm → 识别下一个圆环（第 ${n}/${total} 件）`;
       } else if (j.state === "PLACE_ONE") {
-        progressText = `正在连续摆放第 ${n}/${total} 件（托盘 → 0° 地面）`;
+        progressText = `正在摆放第 ${n}/${total} 件（托盘 → 0° 地面）`;
+      } else if (j.state === "PLACE_STOW") {
+        progressText = "摆放完成，机械臂回零位（底座 90°）…";
       }
     } else {
       const step = (j.cfg && j.cfg.sstep) || 0;

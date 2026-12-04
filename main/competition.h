@@ -30,6 +30,7 @@ typedef enum {
     COMPETITION_TARGET_PLACE,
     COMPETITION_PLACE_READY,   /* 摆放前：夹爪张开、Z 工位上、底座 0° */
     COMPETITION_PLACE_ONE,     /* 从托盘取 1 个物料放到 0° 地面 */
+    COMPETITION_PLACE_STOW,    /* 摆放完成：回零位（底座 90°） */
     COMPETITION_BLIND_MOVE,    /* 离开/返回黑线的定步盲走 */
     COMPETITION_DEBUG_PAUSE,   /* 逢横线即停：等待 Web 人工抓取 */
     COMPETITION_FINISHED,
@@ -136,11 +137,11 @@ esp_err_t competition_pick_once(void);
 esp_err_t competition_pick_two(void);
 
 /**
- * @brief 一键摆放：点击后直接连续执行取料摆放，不再等待二次确认。
+ * @brief 一键摆放：机械臂先到 0°/工位上，用 K230 识别圆环并对位，
+ *        然后按角度从小到大逐件取料放到 0° 地面；两件之间前向盲走
+ *        source_step_mm 并重新识别圆环；放完回收臂到 90°。
  *
  * 按托盘颜色台账自动识别已装物料数；台账为空时回退第一趟的两个槽（1、2）。
- * 机械臂先到 0°/工位上，然后按底座角度从小到大逐件取料放到 0° 地面，
- * 中间不回收臂、不等待人工定位。全程不依赖 K230。
  */
 esp_err_t competition_place_start(void);
 void competition_abort(competition_error_t error);

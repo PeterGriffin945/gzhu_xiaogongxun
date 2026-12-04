@@ -88,6 +88,7 @@ static uint8_t s_batch_picks;
 static uint8_t s_batch_places;
 static uint8_t s_place_order[TRAY_SLOT_COUNT];
 static uint8_t s_place_order_count;
+static bool s_place_mode;   /* 当前自动流程是“一键摆放”，用于对齐后进 PLACE_ONE */
 static bool s_config_confirmed;
 static bool s_z_zero_valid;
 static uint8_t s_picked_count;
@@ -324,6 +325,7 @@ static void change_state(competition_state_t state)
 static void abort_locked(competition_error_t error)
 {
     s_running = false;
+    s_place_mode = false;
     s_blind_arrived = false;
     s_search_moving = false;
     s_search_hint_move = false;
@@ -346,6 +348,7 @@ static void abort_locked(competition_error_t error)
 static void finish_locked(void)
 {
     s_running = false;
+    s_place_mode = false;
     s_blind_arrived = false;
     s_search_moving = false;
     s_search_hint_move = false;
@@ -463,10 +466,24 @@ static bool enter_state(void)
             s_hint_last_result_ms = 0;
             s_hint_dx = 0;
             s_hint_dy = 0;
-            if (k230_link_set_mode(s_state == COMPETITION_SOURCE_IDENTIFY
-                                       ? VISION_MODE_MATERIAL : VISION_MODE_RING) != ESP_OK) {
-                abort_locked(COMPETITION_ERROR_VISION_LINK);
-                return false;
+            if (s_state == COMPETITION_SOURCE_IDENTIFY) {
+                /* 物料对位用物料准星 */
+                k230_link_set_target(s_config.material_target_cx,
+                                     s_config.material_target_cy,
+                                     s_config.vision_tolerance_px);
+                if (k230_link_set_mode(VISION_MODE_MATERIAL) != ESP_OK) {
+                    abort_locked(COMPETITION_ERROR_VISION_LINK);
+                    return false;
+                }
+            } else {
+                /* 圆环对位用圆环准星（rcx/rcy） */
+                k230_link_set_target(s_config.ring_target_cx,
+                                     s_config.ring_target_cy,
+                                     s_config.vision_tolerance_px);
+                if (k230_link_set_mode(VISION_MODE_RING) != ESP_OK) {
+                    abort_locked(COMPETITION_ERROR_VISION_LINK);
+                    return false;
+                }
             }
             break;
         case COMPETITION_SOURCE_ALIGN:
@@ -540,6 +557,10 @@ static bool enter_state(void)
             s_current_tray_slot = s_place_order[s_placed_count];
             manipulator_set_tray_slot(s_current_tray_slot);
             err = manipulator_start(MANIPULATOR_OP_PLACE_ONE);
+            break;
+        case COMPETITION_PLACE_STOW:
+            /* 放完最后一件：打开夹爪 → Z 工位上 → 底座回 90° */
+            err = manipulator_start(MANIPULATOR_OP_STOW);
             break;
         default:
             break;
@@ -966,7 +987,13 @@ static void update_alignment(bool source)
     if (result.inside ||
         (abs(error_x) <= tolerance && abs(error_y) <= tolerance)) {
         chassis_stop();
-        change_state(source ? COMPETITION_SOURCE_PICK_LOAD : COMPETITION_TARGET_SELECT);
+        if (!source && s_place_mode) {
+            /* 一键摆放：圆环对位完成，直接进入取料摆放 */
+            change_state(COMPETITION_PLACE_ONE);
+        } else {
+            change_state(source ? COMPETITION_SOURCE_PICK_LOAD
+                                : COMPETITION_TARGET_SELECT);
+        }
         return;
     }
 
@@ -1105,10 +1132,11 @@ static void update_place_one(void)
     tray_controller_mark_empty(s_current_tray_slot);
     s_placed_count++;
     if (s_placed_count >= s_batch_places) {
-        finish_locked();
+        /* 全部放完：回收臂到 90°，再结束 */
+        change_state(COMPETITION_PLACE_STOW);
     } else {
-        /* 直接继续下一件：机械臂停在 0°/运输位，立即转去下一个槽取料 */
-        change_state(COMPETITION_PLACE_ONE);
+        /* 保持 0°/运输位，向前盲走与取料时相同的间距，再重新识别下一个圆环 */
+        start_blind_move(s_config.source_step_mm, COMPETITION_TARGET_IDENTIFY);
     }
 }
 
@@ -1193,8 +1221,8 @@ static void competition_update(void)
             if (manipulator_update() == MANIPULATOR_ERROR) {
                 abort_locked(COMPETITION_ERROR_MANIPULATOR);
             } else if (!manipulator_busy()) {
-                /* 已到 0°/运输位，直接开始第一件 */
-                change_state(COMPETITION_PLACE_ONE);
+                /* 已到 0°/运输位：先用 K230 识别圆环并对位 */
+                change_state(COMPETITION_TARGET_IDENTIFY);
             }
             break;
         case COMPETITION_PLACE_ONE:
@@ -1202,6 +1230,15 @@ static void competition_update(void)
                 abort_locked(COMPETITION_ERROR_TIMEOUT);
             } else {
                 update_place_one();
+            }
+            break;
+        case COMPETITION_PLACE_STOW:
+            if (current - s_state_started_ms > COMPETITION_ACTION_TIMEOUT_MS) {
+                abort_locked(COMPETITION_ERROR_TIMEOUT);
+            } else if (manipulator_update() == MANIPULATOR_ERROR) {
+                abort_locked(COMPETITION_ERROR_MANIPULATOR);
+            } else if (!manipulator_busy()) {
+                finish_locked();
             }
             break;
         case COMPETITION_BLIND_MOVE:
@@ -1290,6 +1327,7 @@ esp_err_t competition_start(void)
         s_error = COMPETITION_ERROR_NONE;
         s_batch_picks = 0;
         s_batch_places = 0;
+        s_place_mode = false;
         s_blind_arrived = false;
         s_search_moving = false;
         s_picked_count = 0;
@@ -1340,6 +1378,7 @@ static esp_err_t start_pick_batch(uint8_t picks)
         s_error = COMPETITION_ERROR_NONE;
         s_batch_picks = picks;
         s_batch_places = 0;
+        s_place_mode = false;
         s_blind_arrived = false;
         s_search_moving = false;
         s_picked_count = 0;
@@ -1388,6 +1427,9 @@ esp_err_t competition_place_start(void)
     esp_err_t result = ESP_OK;
     if (s_running) {
         result = ESP_ERR_INVALID_STATE;
+    } else if (!k230_link_online()) {
+        /* 摆放要用 K230 识别圆环并对位 */
+        result = ESP_ERR_INVALID_STATE;
     } else {
         tray_status_t tray;
         tray_controller_get_status(&tray);
@@ -1425,6 +1467,7 @@ esp_err_t competition_place_start(void)
         }
         s_place_order_count = count;
         s_batch_places = count;
+        s_place_mode = true;
         s_batch_picks = 0;   /* 网页显示改为摆放进度 */
         stepper_set_chassis_enable(true);
         stepper_set_lift_enable(true);
@@ -1432,6 +1475,8 @@ esp_err_t competition_place_start(void)
         apply_config();
         s_error = COMPETITION_ERROR_NONE;
         s_placed_count = 0;
+        s_blind_arrived = false;
+        s_search_moving = false;
         s_current_color = VISION_COLOR_UNKNOWN;
         s_required_color = VISION_COLOR_UNKNOWN;
         s_debug_paused = false;
@@ -1772,7 +1817,7 @@ const char *competition_state_name(competition_state_t state)
         "SOURCE_INDEX",
         "TARGET_TRAVEL", "TARGET_BRAKE", "TARGET_IDENTIFY", "TARGET_ALIGN",
         "TARGET_SELECT", "TARGET_PLACE", "PLACE_READY", "PLACE_ONE",
-        "BLIND_MOVE", "DEBUG_PAUSE", "FINISHED", "ABORTED",
+        "PLACE_STOW", "BLIND_MOVE", "DEBUG_PAUSE", "FINISHED", "ABORTED",
     };
     return (state <= COMPETITION_ABORTED) ? names[state] : "UNKNOWN";
 }
