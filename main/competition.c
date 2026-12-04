@@ -1221,32 +1221,18 @@ static esp_err_t start_pick_batch(uint8_t picks)
         return ESP_ERR_TIMEOUT;
     }
     esp_err_t result = ESP_OK;
+    /* 一键抓取只要求 K230 在线；标定确认 / Z 零点 / EN 不再拦截。 */
     if (s_running) {
         result = ESP_ERR_INVALID_STATE;
-    } else if (!s_config_confirmed || !s_z_zero_valid) {
-        result = ESP_ERR_INVALID_STATE;
-    } else if (s_config.manipulator.z_ground_pick >=
-                   s_config.manipulator.z_transport ||
-               s_config.manipulator.z_tray >=
-                   s_config.manipulator.z_transport) {
-        /* 工位下/工位中没有低于工位上：抓取或放料不会下降，直接拒绝 */
-        result = ESP_ERR_INVALID_STATE;
     } else if (!k230_link_online()) {
-        /* 一键抓取依赖 K230 视觉；离线时直接报错，不白等识别超时 */
-        result = ESP_ERR_INVALID_STATE;
-    } else if (!lu9685_available() || !lu9685_pulse_ready()) {
-        result = ESP_ERR_INVALID_STATE;
-    } else if (!stepper_chassis_enabled() || !stepper_lift_enabled()) {
-        result = ESP_ERR_INVALID_STATE;
-    } else if (tray_controller_busy() || manipulator_busy() ||
-               chassis_translation_active() || !chassis_lift_idle() ||
-               lu9685_pulse_active(LU9685_CH_BASE) ||
-               lu9685_pulse_active(LU9685_CH_TRAY) ||
-               lu9685_pulse_active(LU9685_CH_GRIPPER)) {
+        /* 没有视觉就无法对位，直接报错，不白等识别超时 */
         result = ESP_ERR_INVALID_STATE;
     }
     if (result == ESP_OK) {
-        /* 车应已人工停在物料前；先停车，再直接进入本站预备+视觉+抓取 */
+        /* 自动打开底盘/升降 EN；车应已人工停在物料前，先停车，
+           再直接进入本站预备+视觉+抓取 */
+        stepper_set_chassis_enable(true);
+        stepper_set_lift_enable(true);
         chassis_stop();
         tray_controller_set_zero();
         apply_config();

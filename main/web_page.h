@@ -636,6 +636,28 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
 color:#b7c6d6;background:#0a121a;border:1px solid var(--line);border-radius:10px;
 padding:10px;margin:8px 0;overflow:auto">等待状态…</pre>
     <button id="paramCopy" class="primary" style="width:100%">📋 复制全部参数</button>
+
+    <div class="cgroup" style="margin-top:10px">
+      <div class="ctitle"><span>标定数组（自动生成 / 下次粘贴恢复）</span></div>
+      <div class="hint" style="margin-top:0">
+        标定保存后这里会自动生成 JSON 数组。复制保存，下次烧录或换浏览器后
+        粘贴到下面点“应用数组”，即可恢复全部机械臂/舵机/视觉/距离标定并写入 NVS。
+        Z 零点是上电后的物理位置，仍需按当次姿态重新设置。
+      </div>
+      <textarea id="calibArray" readonly rows="4"
+        style="width:100%;background:#0a121a;color:#b7c6d6;border:1px solid var(--line);
+        border-radius:10px;padding:8px;font-size:11px;font-family:ui-monospace,monospace"></textarea>
+      <div class="btnrow" style="margin-top:6px">
+        <button id="calibArrayCopy" class="ghost" style="flex:1 1 100%">📋 复制标定数组</button>
+      </div>
+      <textarea id="calibArrayIn" rows="4" placeholder="粘贴之前复制的标定数组…"
+        style="width:100%;background:#0a121a;color:#e6edf3;border:1px solid var(--line);
+        border-radius:10px;padding:8px;font-size:11px;font-family:ui-monospace,monospace"></textarea>
+      <div class="btnrow" style="margin-top:6px">
+        <button id="calibArrayApply" class="primary" style="flex:1 1 100%">✔ 应用数组（确认 + 写入 NVS）</button>
+      </div>
+      <div class="statusline" id="calibArrayMsg" style="color:var(--acc)"></div>
+    </div>
   </section>
 
   <section class="card" style="order:-1">
@@ -1055,26 +1077,15 @@ $("compStart").onclick = () => {
     compCommand("/api/competition/cmd?cmd=start", "比赛流程已启动");
   }
 };
-/* 一键抓取（单件 / 两件）共用的前置检查；失败时把原因写进 compMsg */
+/* 一键抓取（单件 / 两件）只检查 K230；EN 由固件自动打开，
+   不再要求标定确认 / Z 零点 / 执行器静止。 */
 function pickReady() {
-  const st = S.status || {};
-  const en = st.en || [0, 0];
-  if (!en[0] || !en[1]) {
-    $("compMsg").textContent = "请先打开底盘 EN 和升降 EN，再执行抓取";
-    return false;
-  }
-  if (!S.comp || !S.comp.cfgok || !S.comp.zok) {
-    $("compMsg").textContent = "请先完成标定确认和 Z 零点（可用“一键应用标定”）";
-    return false;
-  }
-  if (S.comp.cfg.zpick >= S.comp.cfg.ztrans ||
-      S.comp.cfg.ztray >= S.comp.cfg.ztrans) {
-    $("compMsg").textContent =
-      "工位下/工位中没有低于工位上（zpick/ztray >= ztrans），请重新标定后再抓取";
+  if (!S.comp) {
+    $("compMsg").textContent = "状态未就绪，请稍等…";
     return false;
   }
   if (!S.comp.link || !S.comp.link.online) {
-    $("compMsg").textContent = "K230 未在线，抓取需要视觉对位";
+    $("compMsg").textContent = "K230 不在线，无法视觉对位（其余条件已自动处理）";
     return false;
   }
   return true;
@@ -1082,7 +1093,8 @@ function pickReady() {
 $("pickOnce").onclick = () => {
   if (!pickReady()) return;
   if (!window.confirm("确认小车已停在物料前、物料在相机视野内？\n" +
-      "将自动转 0°、视觉对位并抓取一个物料，装 1 号槽（≈102°）后结束。")) return;
+      "点击后自动打开底盘/升降 EN；将自动转 0°、视觉对位并抓取一个物料，" +
+      "装 1 号槽（≈102°）后结束。")) return;
   compCommand("/api/competition/cmd?cmd=pick_once",
               "一键抓取已启动：0° → 视觉对位 → 抓取");
 };
@@ -1096,7 +1108,8 @@ $("pickTwo").onclick = () => {
   }
   const dir = step > 0 ? "前进" : "后退";
   if (!window.confirm("确认小车已停在第 1 个物料前、第 2 个物料也在前方视野内？\n" +
-      `第一趟将连续抓取 2 个物料：抓完第 1 个后盲走 ${Math.abs(step)} mm（${dir}），` +
+      `点击后自动打开底盘/升降 EN；第一趟连续抓取 2 个物料：` +
+      `抓完第 1 个后盲走 ${Math.abs(step)} mm（${dir}），` +
       "第 2 个装盘后结束。装盘顺序：3 号槽(180°) → 2 号槽。")) return;
   compCommand("/api/competition/cmd?cmd=pick_two",
               "第一趟已启动：连续抓取 2 个物料（每步盲走 " + Math.abs(step) + " mm）");
@@ -1773,6 +1786,94 @@ $("paramCopy").onclick = async () => {
   }
 };
 
+/* ---- 标定数组：复制保存 / 下次粘贴恢复 ---- */
+async function copyPlainText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand("copy");
+  ta.remove();
+}
+$("calibArrayCopy").onclick = async () => {
+  const text = $("calibArray").value.trim();
+  if (!text) {
+    $("calibArrayMsg").textContent = "数组尚未生成（等待状态刷新）";
+    return;
+  }
+  try {
+    await copyPlainText(text);
+    $("calibArrayMsg").textContent = "已复制标定数组，请妥善保存";
+    $("calibArrayCopy").textContent = "✔ 已复制";
+    setTimeout(() => { $("calibArrayCopy").textContent = "📋 复制标定数组"; }, 1500);
+  } catch (e) {
+    $("calibArrayMsg").textContent = "复制失败，请手动选择文本框内容";
+  }
+};
+$("calibArrayApply").onclick = async () => {
+  if (S.comp && S.comp.running) {
+    $("calibArrayMsg").textContent = "自动流程运行中，不能应用标定数组";
+    return;
+  }
+  const raw = $("calibArrayIn").value.trim();
+  if (!raw) {
+    $("calibArrayMsg").textContent = "请先粘贴标定数组";
+    return;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    $("calibArrayMsg").textContent = "格式错误：需要 JSON 数组";
+    return;
+  }
+  const cfg = (parsed && parsed.cfg) ? parsed.cfg : parsed;
+  if (!cfg || typeof cfg !== "object") {
+    $("calibArrayMsg").textContent = "数组缺少 cfg 对象";
+    return;
+  }
+  const allowed = new Set(Object.keys((S.comp && S.comp.cfg) || {}));
+  const params = new URLSearchParams({ confirm: "1" });
+  let count = 0;
+  Object.keys(cfg).forEach(k => {
+    if (k === "confirm" || (allowed.size && !allowed.has(k))) return;
+    const v = cfg[k];
+    if (typeof v === "number" && Number.isFinite(v)) {
+      params.set(k, String(v));
+      count++;
+    } else if (typeof v === "boolean") {
+      params.set(k, v ? "1" : "0");
+      count++;
+    }
+  });
+  if (!count) {
+    $("calibArrayMsg").textContent = "数组里没有可用的数值字段";
+    return;
+  }
+  $("calibArrayMsg").textContent = "正在应用标定数组…";
+  let j = await api("/api/competition/config?" + params.toString());
+  if (!j.ok) {
+    $("calibArrayMsg").textContent = j.msg || "应用失败";
+    return;
+  }
+  if (Array.isArray(parsed.flip)) {
+    const hm = parsed.flip[0] ? 1 : 0;
+    const vm = parsed.flip[1] ? 1 : 0;
+    await api(`/api/k230?hm=${hm}&vm=${vm}`);
+  }
+  const tuned = await api("/settings?save=1");
+  $("calibArrayMsg").textContent = "标定数组已应用并写入 Flash" +
+    (tuned.ok ? "" : "（调参保存失败）") + "；Z 零点请按当前姿态重设";
+  S.cfgEditing = false;
+  await pollComp();
+};
+
 function renderComp(j) {
   S.comp = j;
   const paused = j.state === "DEBUG_PAUSE";
@@ -1871,6 +1972,15 @@ function renderComp(j) {
         el.value = j.cfg[el.dataset.cfg];
       }
     });
+  }
+  /* 标定数组：自动生成设备当前已保存的配置（含 K230 翻转） */
+  const calibText = JSON.stringify({
+    v: 1,
+    cfg: j.cfg || {},
+    flip: [j.flip && j.flip.hm ? 1 : 0, j.flip && j.flip.vm ? 1 : 0],
+  });
+  if ($("calibArray").value !== calibText) {
+    $("calibArray").value = calibText;
   }
   /* 流程标定页的实时值 */
   document.querySelectorAll("[data-cv]").forEach(el => {

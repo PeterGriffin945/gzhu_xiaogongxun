@@ -580,12 +580,12 @@ static esp_err_t competition_command_handler(httpd_req_t *req)
     } else if (strcmp(command, "pick_once") == 0) {
         err = competition_pick_once();
         if (err == ESP_ERR_INVALID_STATE) {
-            return send_err(req, "{\"ok\":0,\"msg\":\"一键抓取前置条件不满足：确认标定/Z零点/K230在线/EN/执行器静止\"}");
+            return send_err(req, "{\"ok\":0,\"msg\":\"一键抓取失败：K230 未在线，或急停未解除/流程正在运行\"}");
         }
     } else if (strcmp(command, "pick_two") == 0) {
         err = competition_pick_two();
         if (err == ESP_ERR_INVALID_STATE) {
-            return send_err(req, "{\"ok\":0,\"msg\":\"一键抓取两件前置条件不满足：确认标定/Z零点/K230在线/EN/执行器静止\"}");
+            return send_err(req, "{\"ok\":0,\"msg\":\"一键抓取两件失败：K230 未在线，或急停未解除/流程正在运行\"}");
         }
     } else if (strcmp(command, "abort") == 0) {
         competition_abort(COMPETITION_ERROR_MANUAL_STOP);

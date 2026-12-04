@@ -2,7 +2,7 @@
 
 > 更新：2026-12-04
 > 分支：`main`；远端：`origin` = `ssh.github.com:PeterGriffin945/gzhu_xiaogongxun.git`
-> 最近代码提交：本次提交（第一趟一键抓取 2 件；第二趟仍用 pick_once）
+> 最近代码提交：本次提交（一键抓取放宽前置 + 标定数组）
 > 工作区：HANDOFF 本次更新后应无功能改动；`?? .security/`、`?? main/photo.jpg` 不要提交。
 
 ---
@@ -26,7 +26,9 @@
     Z 用 ▲/▼ 点动，舵机填目标角度；回车=执行。
     **同一标签只标定一次**：前面保存过的标签（如“升回工位上”“松开夹爪”）
     在后面重复出现时只保留一个“执行到已标定值”按钮，不再重复填写/保存。
-  - “参数汇总”：所有已保存标定 + 当前位姿 + 位姿记录，可一键复制。
+  - “参数汇总”：所有已保存标定 + 当前位姿 + 位姿记录，可一键复制；
+    **标定数组**（JSON）在保存后自动生成，可复制保存；下次粘贴到输入框点
+    “应用数组”即可恢复全部标定并写入 NVS（Z 零点仍按物理位置重设）。
   - “手动调试 / 位姿记录”：CH0/CH8/Z 汇总、一键回零、记录/回放位姿。
   - 运动控制、机械臂舵机、循迹/PID 保留。
 - K230：
@@ -90,7 +92,7 @@ idf.py build
 idf.py -p COMx flash monitor
 ```
 
-最近构建：`helloworld.bin = 0xFA4D0`，0 warning / 0 error，app 分区剩余 33%。
+最近构建：`helloworld.bin = 0xFB4F0`，0 warning / 0 error，app 分区剩余 33%。
 
 > 本机 Git Bash 调用 PowerShell 时需 `Remove-Item Env:MSYSTEM`，否则 idf.py 会打印 MSys 警告。
 
@@ -139,8 +141,8 @@ ESP 网页改动后 Ctrl+F5 强刷。
 
 ### 重要限制
 
-- **工位下/工位中必须低于工位上**（`zpick < ztrans` 且 `ztray < ztrans`）。
-  否则启动/一键抓取会被拒绝，并提示重新标定。
+- **工位下/工位中应低于工位上**（`zpick < ztrans` 且 `ztray < ztrans`）。
+  一键抓取已不再因此拒绝启动，但数值不对会导致不下降/反向运动，仍需正确标定。
 - 物料盘三个角度必须不同，且不能等于赛道取料位 0°。
 - 当前实际标定值以网页“参数汇总”为准；不要直接看代码默认值。
 
@@ -187,15 +189,17 @@ ARM_STOW → SOURCE_PREP → SOURCE_IDENTIFY → SOURCE_ALIGN → SOURCE_PICK_LO
 第二趟 · 一键抓取单个（`cmd=pick_once`）：同 pipeline，抓 1 个即 `FINISHED`，
 装最外侧 `tray_angles[0]`。
 
-- 三者前置检查完全一致：标定确认、Z 零点有效、K230 在线、
-  底盘/升降 EN、执行器静止；不会循迹。
+- 三者启动条件已放宽：**只要求 K230 在线**（急停锁存/已有流程运行时仍拒绝）；
+  点击后固件自动打开底盘 EN 和升降 EN；不再检查标定确认、Z 零点、执行器静止。
+  仍不会循迹。
 - **不会自己找物料**：车必须已停在第 1 个物料前；两件抓按 `source_step_mm`
   定步盲走到下一个物料后，若视野内仍无物料，会先按瞬时检测方向小步试探，
   再做四向十字微扫，找到后交给视觉对位。
 - 盲走方向：`source_step_mm > 0` = 底盘前进（`Vy > 0`，即摄像头画面左侧方向），
   负数后退；每段 `BLIND_MOVE` 走完（`chassis_translation_done`）先停车再进下一轮
   `SOURCE_PREP`。
-- 网页按钮会先检查 EN/标定/Z/K230，并提示原因；两件抓还会校验 `sstep != 0`。
+- 网页按钮只检查 K230 在线；EN 由固件自动打开。两件抓仍会校验 `sstep != 0`
+  （否则两件会叠在同一位置）。
 - 进度提示按 `batch` 显示“当前抓取第 n/2 个”（两件抓）或 n/1、n/3；
   盲走阶段显示“盲走步进 X mm（前进/后退）→ 准备第 n/总数 个物料”。
 
@@ -283,7 +287,7 @@ vx = VISION_SIGN_VX * vision_y_sign * error_y * VISION_MM_PER_PX * kp / 1000;
 - `COMP_SETTINGS_VERSION = 14`（机械臂/舵机标定 NVS）。
 - Z：`z_transport=0`、`z_ground_pick=96000`、`z_tray=40000`、
   `z_ground_place=96000`、`z_min=-160000`、`z_max=160000`。
-  - 实际以网页“参数汇总”为准；**zpick/ztray 必须为负且低于 ztrans**。
+  - 实际以网页“参数汇总”为准；**zpick/ztray 应低于 ztrans**（通常为负）。
 - 底座：`base_stow=90`、`base_pick=0`、`base_place=0`（保留）；`tray_angles={96,140,180}`。
 - 夹爪：`gripper_open=120`、`gripper_closed=60`、`gripper_min_deg=0`。
 - 稳定/速度：`base_settle_ms=700`、`gripper_settle_ms=300`、`lift_speed_sps=6400`。
