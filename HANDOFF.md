@@ -2,7 +2,7 @@
 
 > 更新：2026-12-04
 > 分支：`main`；远端：`origin` = `ssh.github.com:PeterGriffin945/gzhu_xiaogongxun.git`
-> 最近代码提交：本次提交（一键抓取放宽前置 + 标定数组）
+> 最近代码提交：本次提交（K230 靶环改为灰度霍夫圆）
 > 工作区：HANDOFF 本次更新后应无功能改动；`?? .security/`、`?? main/photo.jpg` 不要提交。
 
 ---
@@ -255,16 +255,19 @@ vx = VISION_SIGN_VX * vision_y_sign * error_y * VISION_MM_PER_PX * kp / 1000;
 `k230/servo_align.py` 顶部“现场参数”区是唯一阈值来源，ESP **不再下发 CONFIG**。
 当前文件（用户现场调过）：
 
-- THRESHOLDS：
-  - 红/黄：`(50, 73, -55, 14, 18, 127)`（按红色码上报）
-  - 绿：`(30, 80, -60, -15, 5, 50)`
-  - 蓝：`(20, 70, -10, 30, -60, -10)`
-- `MATERIAL_ROI = (40, 40, 560, 380)`；`RING_ROI = (40, 30, 560, 400)`
-- 最小像素/面积：物料/靶环均 1000
-- 形状过滤：物料 fill 0.35 / aspect 1.75 / round 0.30；
-  靶环 fill 0.30 / aspect 1.75 / round 0.30
+- THRESHOLDS：当前单条 `(48, 85, -128, 127, -128, 127)`（现场按颜色码上报）。
+- `MATERIAL_ROI = (20, 0, 600, 310)`；`RING_ROI = (40, 30, 560, 400)`
+- 物料初筛：`MATERIAL_MIN_PIXELS/AREA = 350`；内部完整严格、ROI 边缘截断宽容
+  （`EDGE_MIN_AREA/FILL/ASPECT`），另有右下麦轮禁区和暗色亮度拦截。
+- **靶环 MODE_RING：灰度图 + 霍夫圆检测**（不再用颜色色块）：
+  - `RING_CIRCLE_THRESHOLD=2500`、`RING_R_MIN=20`、`RING_R_MAX=200`、
+    `RING_X_STRIDE/Y_STRIDE=2`、`RING_R_STEP=2`；现场主要调阈值和半径范围。
+  - 默认选半径最大的圆（`RING_PICK_BY_DISTANCE=False`），排除麦克纳姆轮禁区。
+  - 稳定判定：连续 3 帧圆心抖动 ≤25px、半径抖动 ≤15px。
+  - 上报 `color=UNKNOWN`；ESP 靶环识别已允许无颜色，物料识别仍要求颜色。
+  - 屏幕显示青色 RING 圆框、`circles:N` 计数；无目标时提示检查 Hough 参数。
 - `STRICT_ROI=True`，无全图回退
-- `PICK_BY_DISTANCE=False`（最大面积优先）
+- `PICK_BY_DISTANCE=False`（物料最大面积优先）
 
 翻转：
 

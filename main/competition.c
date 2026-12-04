@@ -712,8 +712,11 @@ static void update_identify(bool source)
     bool stable = false;
     if (fresh) {
         k230_link_get_result(&result);
-        detected = result.received_ms >= s_vision_after_ms && result.detected &&
-                   result.color != VISION_COLOR_UNKNOWN;
+        detected = result.received_ms >= s_vision_after_ms && result.detected;
+        /* 物料必须带颜色；靶环改为灰度霍夫圆后没有颜色，允许 UNKNOWN */
+        if (source && detected) {
+            detected = result.color != VISION_COLOR_UNKNOWN;
+        }
         stable = detected && result.stable &&
                  result.confidence >= s_config.vision_min_confidence;
     }
