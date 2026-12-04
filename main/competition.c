@@ -33,6 +33,12 @@
 #define COMPETITION_SEARCH_TRIGGER_MS 300
 #define COMPETITION_SEARCH_SETTLE_MS 300
 #define COMPETITION_SEARCH_STEPS 8
+/* 瞬时检测提示：偶尔只有 1 帧 detected（随后被滤波/消失），
+   先朝该方向小步试探；提示 2s 内有效，整体搜索 30s 封顶。 */
+#define COMPETITION_HINT_STEP_MM 10.0f
+#define COMPETITION_HINT_SPEED_SPS 300.0f
+#define COMPETITION_HINT_TTL_MS 2000
+#define COMPETITION_SEARCH_TOTAL_MS 30000
 
 /* K230 摄像头在车体上旋转 90° 安装（实测）：
    图像 X（左右）→ 底盘前后，图像 Y（上下）→ 底盘左右。
@@ -98,7 +104,15 @@ static int64_t s_search_settle_ms;
 static int64_t s_search_wait_ms;   /* 进入识别后至少等待 300ms 再搜索 */
 static uint8_t s_search_step;      /* 0..7 已执行步数；8 = 全部走完 */
 static bool s_search_moving;
+static bool s_search_hint_move;    /* 当前移动来自瞬时检测提示，而非十字步 */
+static int64_t s_search_move_seen_ms; /* 起步时已消费的视觉帧时间戳 */
+static int64_t s_search_deadline_ms;  /* 搜索总时限，0 = 尚未开始搜索 */
 static bool s_blind_arrived;       /* 本次识别是否由 BLIND_MOVE 到达 */
+/* 最近一次瞬时检测：方向提示 */
+static int64_t s_vision_hint_ms;
+static int64_t s_hint_last_result_ms;
+static int16_t s_hint_dx;
+static int16_t s_hint_dy;
 static uint32_t s_sensor_seq;
 static int64_t s_sensor_changed_ms;
 static int64_t s_line_seen_ms;
@@ -300,6 +314,8 @@ static void abort_locked(competition_error_t error)
     s_batch_picks = 0;
     s_blind_arrived = false;
     s_search_moving = false;
+    s_search_hint_move = false;
+    s_vision_hint_ms = 0;
     s_error = error;
     s_state = COMPETITION_ABORTED;
     s_state_entry = false;
@@ -321,6 +337,8 @@ static void finish_locked(void)
     s_batch_picks = 0;
     s_blind_arrived = false;
     s_search_moving = false;
+    s_search_hint_move = false;
+    s_vision_hint_ms = 0;
     s_error = COMPETITION_ERROR_NONE;
     s_state = COMPETITION_FINISHED;
     s_state_entry = false;
@@ -412,7 +430,14 @@ static bool enter_state(void)
             s_search_step = 0;
             s_search_settle_ms = 0;
             s_search_moving = false;
+            s_search_hint_move = false;
+            s_search_move_seen_ms = 0;
+            s_search_deadline_ms = 0;
             s_search_wait_ms = s_vision_after_ms + COMPETITION_SEARCH_TRIGGER_MS;
+            s_vision_hint_ms = 0;
+            s_hint_last_result_ms = 0;
+            s_hint_dx = 0;
+            s_hint_dy = 0;
             if (k230_link_set_mode(s_state == COMPETITION_SOURCE_IDENTIFY
                                        ? VISION_MODE_MATERIAL : VISION_MODE_RING) != ESP_OK) {
                 abort_locked(COMPETITION_ERROR_VISION_LINK);
@@ -658,17 +683,24 @@ static void update_source_prep(void)
 }
 
 /**
- * @brief 到站识别 / 盲走后四向十字微扫
+ * @brief 到站识别 / 盲走后“瞬时检测提示 + 四向十字微扫”
  *
- * 仅当本次识别由 BLIND_MOVE 到达（s_blind_arrived）时，等待 300ms
- * 仍无新鲜 detected 才启动 8 步：左→回→右→回→前→回→后→回。
- * 任意时刻收到新鲜 detected 立即停车并转 SOURCE_ALIGN；
+ * 仅当本次识别由 BLIND_MOVE 到达（s_blind_arrived）时启用：
+ * 1) 偶发的瞬时 detected（不足以 stable）先当作方向提示，
+ *    朝检测点方向以 10mm 小步试探；提示 2s 内有效。
+ * 2) 没有提示时，再执行 8 步十字搜索：
+ *    左 25 → 回 → 右 25 → 回 → 前 30 → 回 → 后 30 → 回。
+ * 3) 任意时刻出现稳定 detected → 立即刹车并转 SOURCE_ALIGN。
  * 首次原地 pick_once/pick_three（未盲走）保持原来的原地等待逻辑。
  */
 static void update_identify(bool source)
 {
-    /* 用“无进展”计时：每次成功发起搜索步都刷新，单步卡死才超时 */
+    /* 用“无进展”计时：每次成功发起移动都刷新，单步卡死才超时 */
     if (now_ms() - s_identify_progress_ms > COMPETITION_IDENTIFY_TIMEOUT_MS) {
+        abort_locked(COMPETITION_ERROR_VISION_TIMEOUT);
+        return;
+    }
+    if (s_search_deadline_ms != 0 && now_ms() > s_search_deadline_ms) {
         abort_locked(COMPETITION_ERROR_VISION_TIMEOUT);
         return;
     }
@@ -677,33 +709,39 @@ static void update_identify(bool source)
     bool fresh = k230_link_result_fresh(mode);
     vision_result_t result = { 0 };
     bool detected = false;
+    bool stable = false;
     if (fresh) {
         k230_link_get_result(&result);
         detected = result.received_ms >= s_vision_after_ms && result.detected &&
                    result.color != VISION_COLOR_UNKNOWN;
+        stable = detected && result.stable &&
+                 result.confidence >= s_config.vision_min_confidence;
     }
 
-    if (detected) {
-        bool stable = result.stable &&
-                      result.confidence >= s_config.vision_min_confidence;
+    /* 每个新的瞬时检测帧只记录一次方向，避免同帧被反复消费 */
+    if (source && s_blind_arrived && detected &&
+        result.received_ms != s_hint_last_result_ms) {
+        s_hint_last_result_ms = result.received_ms;
+        s_vision_hint_ms = now_ms();
+        s_hint_dx = (int16_t)((int)result.cx - (int)s_config.material_target_cx);
+        s_hint_dy = (int16_t)((int)result.cy - (int)s_config.material_target_cy);
+    }
+
+    /* 稳定目标：刹车并交给视觉伺服对位（物料/靶环共用） */
+    if (stable) {
+        if (s_search_moving || chassis_translation_active() ||
+            chassis_translation_done()) {
+            chassis_stop();
+            s_search_moving = false;
+        }
         if (source) {
-            /* 盲走到位后：detected 即立即刹车交给视觉伺服；
-               首次原地抓取仍按原逻辑等稳定 + 置信度。 */
-            if (s_blind_arrived || stable) {
-                if (s_search_moving || chassis_translation_active() ||
-                    chassis_translation_done()) {
-                    chassis_stop();
-                    s_search_moving = false;
-                }
-                s_current_color = result.color;
-                change_state(COMPETITION_SOURCE_ALIGN);
-                return;
-            }
-        } else if (stable) {
+            s_current_color = result.color;
+            change_state(COMPETITION_SOURCE_ALIGN);
+        } else {
             s_required_color = result.color;
             change_state(COMPETITION_TARGET_ALIGN);
-            return;
         }
+        return;
     }
 
     /* 只有物料站、且确实由定步盲走到达时才搜索 */
@@ -711,8 +749,19 @@ static void update_identify(bool source)
         return;
     }
 
-    /* 当前搜索步进行中：等它走完，停车并留出视觉稳定时间 */
     if (s_search_moving) {
+        /* 十字搜索步：期间出现新的 detected 立即刹车，交给提示逻辑；
+           提示修正步只走 10mm，让它走完再按最新帧决定，避免原地抖动。 */
+        bool new_det = detected && result.received_ms > s_search_move_seen_ms;
+        if (new_det && !s_search_hint_move) {
+            chassis_stop();
+            s_search_moving = false;
+            s_search_settle_ms = now_ms();
+            if (s_search_settle_ms == 0) {
+                s_search_settle_ms = 1;
+            }
+            return;
+        }
         if (chassis_translation_active()) {
             return;
         }
@@ -731,6 +780,50 @@ static void update_identify(bool source)
         s_search_settle_ms = 0;
         s_search_wait_ms = 0;
     }
+
+    if (!stepper_chassis_enabled()) {
+        abort_locked(COMPETITION_ERROR_CHASSIS);
+        return;
+    }
+
+    /* ---- 优先：朝最近一次瞬时检测的方向做 10mm 试探 ---- */
+    if (s_vision_hint_ms != 0 &&
+        now_ms() - s_vision_hint_ms <= COMPETITION_HINT_TTL_MS) {
+        int tol = (int)s_config.vision_tolerance_px;
+        float dx = 0.0f, dy = 0.0f;
+        if (abs((int)s_hint_dy) > tol) {
+            float dir = VISION_SIGN_VX * (float)s_config.vision_y_sign *
+                        (float)s_hint_dy;
+            dx = (dir >= 0.0f) ? COMPETITION_HINT_STEP_MM
+                               : -COMPETITION_HINT_STEP_MM;
+        }
+        if (abs((int)s_hint_dx) > tol) {
+            float dir = VISION_SIGN_VY * (float)s_config.vision_x_sign *
+                        (float)s_hint_dx;
+            dy = (dir >= 0.0f) ? COMPETITION_HINT_STEP_MM
+                               : -COMPETITION_HINT_STEP_MM;
+        }
+        if (dx != 0.0f || dy != 0.0f) {
+            if (chassis_start_translation(dx, dy,
+                                          COMPETITION_HINT_SPEED_SPS) == ESP_OK) {
+                s_search_moving = true;
+                s_search_hint_move = true;
+                s_vision_hint_ms = 0;   /* 该次提示已消费，等新帧 */
+                s_search_move_seen_ms = fresh ? result.received_ms : 0;
+                if (s_search_deadline_ms == 0) {
+                    s_search_deadline_ms = now_ms() + COMPETITION_SEARCH_TOTAL_MS;
+                }
+                s_identify_progress_ms = now_ms();
+            }
+            return;
+        }
+        /* 检测点已在准星内但仍不稳定：再等一小会看能否稳定 */
+        s_vision_hint_ms = 0;
+        s_search_wait_ms = now_ms() + COMPETITION_SEARCH_TRIGGER_MS;
+        return;
+    }
+
+    /* ---- 兜底：四向十字微扫 ---- */
     if (s_search_step >= COMPETITION_SEARCH_STEPS) {
         /* 8 步往返走完仍无线索：结束，避免继续跑偏 */
         abort_locked(COMPETITION_ERROR_VISION_TIMEOUT);
@@ -741,10 +834,6 @@ static void update_identify(bool source)
     }
     /* 视觉帧不新鲜时不要盲目搜索，由无进展超时兜底 */
     if (!fresh) {
-        return;
-    }
-    if (!stepper_chassis_enabled()) {
-        abort_locked(COMPETITION_ERROR_CHASSIS);
         return;
     }
 
@@ -763,7 +852,12 @@ static void update_identify(bool source)
     }
     if (chassis_start_translation(dx, dy, COMPETITION_SEARCH_SPEED_SPS) == ESP_OK) {
         s_search_moving = true;
+        s_search_hint_move = false;
         s_search_step++;
+        s_search_move_seen_ms = result.received_ms;
+        if (s_search_deadline_ms == 0) {
+            s_search_deadline_ms = now_ms() + COMPETITION_SEARCH_TOTAL_MS;
+        }
         s_identify_progress_ms = now_ms();
     }
     /* INVALID_STATE：上一段仍在低速停稳，下一拍重试 */
