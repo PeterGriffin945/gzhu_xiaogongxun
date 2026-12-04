@@ -60,6 +60,9 @@
 #define COMPETITION_ACTION_TIMEOUT_MS 180000
 /* 第三趟放完后倒退回车发区：3 个物料间距 + 70mm */
 #define COMPETITION_RETURN_EXTRA_MM 70.0f
+/* 越过上面的停车点后继续倒退找第一条横线的最大额外距离；找到后原地再退 90mm */
+#define COMPETITION_RETURN_SEARCH_MM 500.0f
+#define COMPETITION_RETURN_BACKOFF_MM 90.0f
 /* 取/放回零后的脱离动作（摄像头 90° 安装）：
    视野下 = 底盘左（dx=-70），视野左 = 底盘前（dy=+70）。 */
 #define COMPETITION_POST_ACTION_LEFT_MM     70.0f
@@ -165,6 +168,8 @@ static competition_state_t s_ignore_next_state = COMPETITION_SOURCE_TRAVEL;
 static bool s_post_action_return;
 static bool s_station_ignore_active;
 static int64_t s_station_ignore_until_ms;
+/* 第三趟倒车回发车区：0 = 继续倒退找横线；1 = 已见横线，等车轮停稳后原地退 90mm */
+static uint8_t s_home_phase;
 
 /* 半自动调试抓取：无锁标志供 Web 手动命令查询，暂停计时不计入 6 分钟总时限 */
 static volatile bool s_debug_mode = (COMPETITION_AUTO_MODE == 0);
@@ -388,6 +393,7 @@ static void abort_locked(competition_error_t error)
     s_post_action_return = false;
     s_station_ignore_active = false;
     s_station_ignore_until_ms = 0;
+    s_home_phase = 0;
     manipulator_abort();
     chassis_stop();
     chassis_set_line_station_enabled(true);
@@ -415,6 +421,7 @@ static void finish_locked(void)
     s_post_action_return = false;
     s_station_ignore_active = false;
     s_station_ignore_until_ms = 0;
+    s_home_phase = 0;
     chassis_stop();
     chassis_set_line_station_enabled(true);
     lu9685_pulse_stop_all();
@@ -638,6 +645,26 @@ static bool enter_state(void)
                 }
             }
             break;
+        case COMPETITION_RETURN_HOME:
+            /* 已越过原停车点：继续倒退，边走边找第一条横线。
+               这段只倒车，不会进入抓取/摆放状态；找到后停车并原地再退 90mm。 */
+            if (!stepper_chassis_enabled()) {
+                abort_locked(COMPETITION_ERROR_CHASSIS);
+                return false;
+            }
+            s_station.config = s_config.station;
+            station_detector_reset(&s_station, now_ms());
+            s_sensor_seq = ads1115_get_seq();
+            s_sensor_changed_ms = now_ms();
+            s_home_phase = 0;
+            s_blind_dx_mm = 0.0f;
+            s_blind_dy_mm = -COMPETITION_RETURN_SEARCH_MM;
+            if (chassis_start_translation(0.0f, -COMPETITION_RETURN_SEARCH_MM,
+                                          s_config.align_speed_sps) != ESP_OK) {
+                abort_locked(COMPETITION_ERROR_CHASSIS);
+                return false;
+            }
+            break;
         case COMPETITION_IGNORE_LINES:
             /* 回线后直行忽略同区域第 2/3 条横线；位置模式不会触发站点检测 */
             if (!stepper_chassis_enabled()) {
@@ -774,6 +801,60 @@ static bool wheels_stopped(void)
         }
     }
     return true;
+}
+
+/**
+ * @brief 第三趟回发车区：越过原停车点后继续倒退找第一条横线
+ *
+ * 第一阶段只倒退、不判横线：走过 3×物料间距 + 70mm 的停车点后继续倒车，
+ * 同时用 8 路探头找第一条横贯探头的横线。看到横线立即停车，等轮子停稳
+ * 后再原地后退 90mm，然后进入 FINISHED 停车。这里不进入任何抓取状态，
+ * 因此不会触发物料抓取。
+ */
+static void update_return_home(void)
+{
+    int64_t now = now_ms();
+    if (now - s_state_started_ms > blind_timeout_ms()) {
+        abort_locked(COMPETITION_ERROR_CHASSIS);
+        return;
+    }
+
+    if (s_home_phase == 0) {
+        float volts[LINE_SENSOR_COUNT] = { 0 };
+        uint32_t seq = 0;
+        if (ads1115_get_latest(volts, &seq)) {
+            if (seq != s_sensor_seq) {
+                s_sensor_seq = seq;
+                s_sensor_changed_ms = now;
+                uint8_t mask = line_follow_black_mask(volts);
+                if (station_detector_update(&s_station, mask, seq, now)) {
+                    /* 越过停车点后的第一条横线：只停车，不抓料 */
+                    chassis_stop();
+                    s_home_phase = 1;
+                    return;
+                }
+            } else if (now - s_sensor_changed_ms > COMPETITION_SENSOR_TIMEOUT_MS) {
+                abort_locked(COMPETITION_ERROR_SENSOR);
+                return;
+            }
+        }
+        if (!chassis_translation_active()) {
+            if (!chassis_translation_done()) {
+                abort_locked(COMPETITION_ERROR_CHASSIS);
+                return;
+            }
+            /* 搜索距离内没有横线：停在原地结束，避免继续倒退撞车 */
+            chassis_stop();
+            finish_locked();
+        }
+        return;
+    }
+
+    /* 已见横线：等轮子停稳后原地后退 90mm；BLIND_MOVE 完成后进 FINISHED 停车 */
+    if (wheels_stopped()) {
+        start_blind_move((int32_t)lroundf(-COMPETITION_RETURN_BACKOFF_MM),
+                         COMPETITION_FINISHED);
+    }
 }
 
 /**
@@ -1269,11 +1350,12 @@ static void update_manipulator_state(bool source)
         s_placed_count++;
         if (s_lap_mode) {
             if (s_placed_count >= COMPETITION_LAPS) {
-                /* 第三趟放完：连续倒退 3 个物料间距 + 70mm 回发车区，再结束 */
+                /* 第三趟放完：先倒退 3 个物料间距 + 70mm 到原停车点；
+                   到达后不在这里停，继续倒退找第一条横线，见 RETURN_HOME。 */
                 float back_mm = 3.0f * fabsf((float)s_config.source_step_mm) +
                                 COMPETITION_RETURN_EXTRA_MM;
                 start_blind_move((int32_t)lroundf(-back_mm),
-                                 COMPETITION_FINISHED);
+                                 COMPETITION_RETURN_HOME);
                 return;
             }
             /* 摆放同理：回零后视野下（底盘左）-70mm → 视野左（底盘前）+70mm，
@@ -1430,6 +1512,9 @@ static void competition_update(void)
         case COMPETITION_BLIND_MOVE:
             update_blind_move();
             break;
+        case COMPETITION_RETURN_HOME:
+            update_return_home();
+            break;
         case COMPETITION_IGNORE_LINES:
             if (current - s_state_started_ms > blind_timeout_ms()) {
                 abort_locked(COMPETITION_ERROR_CHASSIS);
@@ -1522,6 +1607,7 @@ esp_err_t competition_start(void)
         s_post_action_return = false;
         s_station_ignore_active = false;
         s_station_ignore_until_ms = 0;
+        s_home_phase = 0;
         s_picked_count = 0;
         s_placed_count = 0;
         s_current_color = VISION_COLOR_UNKNOWN;
@@ -1577,6 +1663,7 @@ static esp_err_t start_pick_batch(uint8_t picks)
         s_post_action_return = false;
         s_station_ignore_active = false;
         s_station_ignore_until_ms = 0;
+        s_home_phase = 0;
         s_picked_count = 0;
         s_placed_count = 0;
         s_current_color = VISION_COLOR_UNKNOWN;
@@ -1985,7 +2072,8 @@ const char *competition_state_name(competition_state_t state)
         "SOURCE_PREP", "SOURCE_IDENTIFY", "SOURCE_ALIGN", "SOURCE_PICK_LOAD",
         "TARGET_TRAVEL", "TARGET_BRAKE", "TARGET_IDENTIFY", "TARGET_ALIGN",
         "TARGET_SELECT", "TARGET_PLACE", "PLACE_READY", "PLACE_ONE",
-        "PLACE_STOW", "BLIND_MOVE", "IGNORE_LINES", "DEBUG_PAUSE", "FINISHED", "ABORTED",
+        "PLACE_STOW", "BLIND_MOVE", "IGNORE_LINES", "RETURN_HOME", "DEBUG_PAUSE",
+        "FINISHED", "ABORTED",
     };
     return (state <= COMPETITION_ABORTED) ? names[state] : "UNKNOWN";
 }

@@ -32,6 +32,7 @@ typedef enum {
     COMPETITION_PLACE_STOW,    /* 摆放完成：回零位（底座 90°） */
     COMPETITION_BLIND_MOVE,    /* 离开/返回黑线的定步盲走 */
     COMPETITION_IGNORE_LINES,  /* 取放回线后直行忽略同区域后续横线 */
+    COMPETITION_RETURN_HOME,   /* 第三趟倒车：越过停车点找第一条横线，再后退 90mm */
     COMPETITION_DEBUG_PAUSE,   /* 逢横线即停：等待 Web 人工抓取 */
     COMPETITION_FINISHED,
     COMPETITION_ABORTED,

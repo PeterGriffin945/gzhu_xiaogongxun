@@ -28,7 +28,7 @@ ESP32-S3（ESP-IDF 6.1 / FreeRTOS 1000Hz）麦克纳姆轮工程车，K230D 视�
 
 当前构建：
 
-- `helloworld.bin = 0x1025F0`（约 1.01 MiB），2MB Flash / 1500K app 分区剩余 **31%**。
+- `helloworld.bin = 0x102920`（约 1.01 MiB），2MB Flash / 1500K app 分区剩余 **31%**。
 - `main/` 约 11,457 行 C/H；`k230/` 约 1,712 行 Python（含历史参考脚本）。
 - `idf.py build` 通过；网页内嵌 JS 已做语法与 DOM 引用校验。
 
@@ -365,7 +365,9 @@ MANUAL → ARM_STOW（夹爪张开 → Z 运输位 → 底座 90°）
 → n<3：回零后同样左 70mm / 前 70mm（忽略途中横线）→ SOURCE_TRAVEL：
     继续循迹，前 2 秒内不判横线（含全黑），之后恢复站点检测
 
-n=3 放置完成 → BLIND_MOVE：连续倒退 3×source_step_mm + 70mm 回发车区 → FINISHED
+n=3 放置完成 → BLIND_MOVE：连续倒退 3×source_step_mm + 70mm 到原停车点
+→ RETURN_HOME：不停车，继续倒退找第一条横线；
+   看到横线立即停车（不进入抓取）→ 等轮子停稳 → 原地后退 90mm → FINISHED
 ```
 
 - 源站/靶站横线由 8 路探头识别；**每个区域只认第 1 条横线**。
@@ -378,8 +380,10 @@ n=3 放置完成 → BLIND_MOVE：连续倒退 3×source_step_mm + 70mm 回发�
 - 这两段 70/70 是开环轮步直走，不按里程计回原点；打滑会累积误差，需要实车验证。
 - `station_ignore_mm` / `signore` 现在仅为旧字段保留；回零后固定忽略 2 秒。
 - 第三趟放完后不直接结束：位置模式连续**倒退** `3 × source_step_mm + 70mm`
-  回发车区，再进入 `FINISHED` 停车（默认 `source_step_mm=150` 时约 520mm）。
-  这段是开环直退，不循迹。
+  到原停车点（默认 `source_step_mm=150` 时约 520mm），**到点不停车**；
+  随后进入 `RETURN_HOME` 继续倒退，边走边找第一条横贯探头的横线
+  （最多再退 500mm）。看到横线**只停车、不抓料**，等轮子停稳后
+  **原地再后退 90mm**，进入 `FINISHED` 停车。这段是开环直退，不循迹。
 - 启动只检查急停/是否已在运行；K230 在首次识别时断链才会中止，
   标定确认/Z 零点/执行器静止不再拦截启动。
 

@@ -426,7 +426,8 @@ letter-spacing:0;text-transform:none}
         enter + (n-1)×step）→ 取 1 件装车 → 收臂回零 →
         视野下（底盘左）70mm → 视野左（底盘前）70mm → 循迹到靶站横线 →
         盲走到第 1/2/3 个圆环 → K230 圆环对位 → 从托盘取料放到地面 →
-        收臂同样左 70 / 前 70 → 下一趟；第三趟放完倒退回发车区结束。
+        收臂同样左 70 / 前 70 → 下一趟；第三趟放完倒退越过停车点，
+        见第一条横线后原地后退 90mm 停车（不抓料）。
         每趟只取 1 件、放 1 件。<br>
         这两段 70mm 用位置模式；随后立即恢复循迹，<b>前 2 秒不判横线（含全黑）</b>，
         2 秒后再恢复正常站点停车。<br>
@@ -673,7 +674,8 @@ letter-spacing:0;text-transform:none}
         放料回零后同样左 70 / 前 70。<br>
         然后立即恢复循迹；<b>前 2 秒不判横线（包括全是黑线）</b>，
         直接往前冲；2 秒后站点检测才重新生效，下一区域的第一条黑线才会停车。<br>
-        第三趟放完：位置模式连续<b>倒退 3×sstep + 70mm</b> 回发车区，然后结束。
+        第三趟放完：先倒退 <b>3×sstep + 70mm</b> 到原停车点，<b>不停车</b>，
+        继续倒退找第一条横线；看到横线后<b>不抓料</b>，原地再后退 <b>90mm</b> 停车。
       </div>
     </div>
 
@@ -2398,6 +2400,9 @@ function renderComp(j) {
           progressText = `第 ${lapNo}/3 趟：圆环视觉对位…`;
         } else if (j.state === "TARGET_SELECT" || j.state === "TARGET_PLACE") {
           progressText = `第 ${lapNo}/3 趟：从托盘取料放到地面…`;
+        } else if (j.state === "RETURN_HOME") {
+          progressText = "第 3 趟完成：倒车越过停车点，寻找第一条横线；" +
+            "找到后原地后退 90mm 停车（不抓料）…";
         }
       } else if (j.state === "BLIND_MOVE") {
         progressText = `盲走步进 ${Math.abs(step)} mm（${step >= 0 ? "前进" : "后退"}）` +
