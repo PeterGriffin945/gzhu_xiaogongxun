@@ -122,7 +122,8 @@ static bool manual_allowed_or_debug(httpd_req_t *req)
     if (safety_blocked(req)) {
         return false;
     }
-    if (!competition_auto_active() || competition_debug_paused()) {
+    if (!competition_auto_active() || competition_debug_paused() ||
+        competition_place_waiting()) {
         return true;
     }
     httpd_resp_set_status(req, "409 Conflict");
@@ -500,7 +501,7 @@ static esp_err_t competition_status_handler(httpd_req_t *req)
     int n = snprintf(buf, sizeof(buf),
         "{\"ok\":1,\"state\":\"%s\",\"error\":\"%s\",\"running\":%d,\"dmode\":%d,"
         "\"dbg\":%d,\"cross\":%d,\"pk\":%d,\"odom\":{\"x\":%.0f,\"y\":%.0f},"
-        "\"cfgok\":%d,\"zok\":%d,\"picked\":%d,\"placed\":%d,\"batch\":%d,\"align\":%d,"
+        "\"cfgok\":%d,\"zok\":%d,\"picked\":%d,\"placed\":%d,\"batch\":%d,\"place_batch\":%d,\"align\":%d,"
         "\"color\":%d,\"required\":%d,\"zpos\":%" PRId32 ",\"state_ms\":%" PRId64 ",\"run_ms\":%" PRId64 ","
         "\"tray\":{\"zero\":%d,\"slot\":%d,\"target\":%d,\"motion\":%d,\"speed\":%d,\"ms\":%" PRIu32 ",\"colors\":[%d,%d,%d]},"
         "\"link\":{\"online\":%d,\"mode\":%d,\"ack\":%d,\"frames\":%" PRIu32 "},"
@@ -523,7 +524,7 @@ static esp_err_t competition_status_handler(httpd_req_t *req)
         st.debug_paused ? 1 : 0, st.resume_crossing ? 1 : 0, st.pause_kind,
         odom_x, odom_y,
         st.config_confirmed ? 1 : 0, st.z_zero_valid ? 1 : 0, st.picked_count, st.placed_count,
-        st.batch_picks, st.align_iterations, st.current_color, st.required_color, st.z_position,
+        st.batch_picks, st.batch_places, st.align_iterations, st.current_color, st.required_color, st.z_position,
         st.state_elapsed_ms, st.run_elapsed_ms,
         st.tray.zero_valid ? 1 : 0, st.tray.current_slot, st.tray.target_slot,
         st.tray.motion, st.tray.speed_angle, st.tray.index_duration_ms,
@@ -586,6 +587,16 @@ static esp_err_t competition_command_handler(httpd_req_t *req)
         err = competition_pick_two();
         if (err == ESP_ERR_INVALID_STATE) {
             return send_err(req, "{\"ok\":0,\"msg\":\"一键抓取两件失败：K230 未在线，或急停未解除/流程正在运行\"}");
+        }
+    } else if (strcmp(command, "place_start") == 0) {
+        err = competition_place_start();
+        if (err == ESP_ERR_INVALID_STATE) {
+            return send_err(req, "{\"ok\":0,\"msg\":\"没有已装物料记录（请先完成取料），或急停/流程正在运行\"}");
+        }
+    } else if (strcmp(command, "place_go") == 0) {
+        err = competition_place_go();
+        if (err == ESP_ERR_INVALID_STATE) {
+            return send_err(req, "{\"ok\":0,\"msg\":\"当前不在等待定位状态\"}");
         }
     } else if (strcmp(command, "abort") == 0) {
         competition_abort(COMPETITION_ERROR_MANUAL_STOP);

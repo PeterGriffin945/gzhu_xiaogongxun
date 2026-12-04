@@ -84,6 +84,10 @@ static bool s_running;
    1 = 单趟抓 1 个（第二趟）；2 = 第一趟抓 2 个。
    非 0 时不做循迹，直接 PREP→视觉→抓放。 */
 static uint8_t s_batch_picks;
+/* 一键摆放：按托盘颜色台账自动得到本次要放的物料数，以及按角度升序的槽位顺序 */
+static uint8_t s_batch_places;
+static uint8_t s_place_order[TRAY_SLOT_COUNT];
+static uint8_t s_place_order_count;
 static bool s_config_confirmed;
 static bool s_z_zero_valid;
 static uint8_t s_picked_count;
@@ -290,19 +294,27 @@ static void apply_config(void)
 static void change_state(competition_state_t state)
 {
     int64_t now = now_ms();
-    if (s_state == COMPETITION_DEBUG_PAUSE && state != COMPETITION_DEBUG_PAUSE) {
-        /* 人工抓取所花时间不计入比赛总时限 */
+    const bool was_wait = (s_state == COMPETITION_DEBUG_PAUSE ||
+                           s_state == COMPETITION_PLACE_WAIT);
+    const bool is_wait = (state == COMPETITION_DEBUG_PAUSE ||
+                          state == COMPETITION_PLACE_WAIT);
+    if (was_wait && !is_wait) {
+        /* 人工抓取/人工定位所花时间不计入比赛总时限 */
         if (s_run_started_ms > 0 && s_pause_started_ms > 0) {
             s_run_started_ms += now - s_pause_started_ms;
         }
-        s_debug_paused = false;
-        s_resume_pending = false;
-        s_resume_crossing = false;
-        s_pause_kind = DEBUG_STATION_NONE;
+        if (s_state == COMPETITION_DEBUG_PAUSE) {
+            s_debug_paused = false;
+            s_resume_pending = false;
+            s_resume_crossing = false;
+            s_pause_kind = DEBUG_STATION_NONE;
+        }
     }
     if (state == COMPETITION_DEBUG_PAUSE) {
         s_pause_started_ms = now;
         s_debug_paused = true;
+    } else if (state == COMPETITION_PLACE_WAIT) {
+        s_pause_started_ms = now;
     }
     s_state = state;
     s_state_started_ms = now;
@@ -493,6 +505,26 @@ static bool enter_state(void)
         }
         case COMPETITION_TARGET_PLACE:
             err = manipulator_start(MANIPULATOR_OP_UNLOAD_AND_PLACE);
+            break;
+        case COMPETITION_PLACE_READY:
+            /* 摆放不依赖视觉；顺手把 K230 切回 IDLE（离线也不影响） */
+            (void)k230_link_set_mode(VISION_MODE_IDLE);
+            /* 夹爪张开 → Z 工位上 → 底座 0°；随后等待人工定位 */
+            err = manipulator_start(MANIPULATOR_OP_PLACE_READY);
+            break;
+        case COMPETITION_PLACE_WAIT:
+            /* 等网页 competition_place_go()；期间允许手动驾驶底盘 */
+            break;
+        case COMPETITION_PLACE_ONE:
+            /* 人工已定位：先停住底盘，再按“角度小优先”的槽位取料摆放 */
+            chassis_stop();
+            if (s_placed_count >= s_place_order_count) {
+                abort_locked(COMPETITION_ERROR_TRAY);
+                return false;
+            }
+            s_current_tray_slot = s_place_order[s_placed_count];
+            manipulator_set_tray_slot(s_current_tray_slot);
+            err = manipulator_start(MANIPULATOR_OP_PLACE_ONE);
             break;
         default:
             break;
@@ -1030,6 +1062,30 @@ static void update_manipulator_state(bool source)
     }
 }
 
+/* 一键摆放的单件动作：完成后标记空槽；还有物料则回到等待人工定位 */
+static void update_place_one(void)
+{
+    manipulator_status_t status = manipulator_update();
+    if (status == MANIPULATOR_RUNNING) {
+        return;
+    }
+    if (status == MANIPULATOR_ERROR) {
+        abort_locked(COMPETITION_ERROR_MANIPULATOR);
+        return;
+    }
+    if (status != MANIPULATOR_DONE) {
+        return;
+    }
+    tray_controller_mark_empty(s_current_tray_slot);
+    s_placed_count++;
+    if (s_placed_count >= s_batch_places) {
+        finish_locked();
+    } else {
+        /* 停在 0°/运输位；人工把车开到下一个落点后再点“已定位” */
+        change_state(COMPETITION_PLACE_WAIT);
+    }
+}
+
 static void competition_update(void)
 {
     tray_controller_update();
@@ -1037,7 +1093,8 @@ static void competition_update(void)
         return;
     }
     int64_t current = now_ms();
-    const bool paused = (s_state == COMPETITION_DEBUG_PAUSE);
+    const bool paused = (s_state == COMPETITION_DEBUG_PAUSE ||
+                         s_state == COMPETITION_PLACE_WAIT);
     /* 人工抓取暂停期间不受 6 分钟总时限与 K230 在线状态约束，
        恢复时会把暂停时长从总时限中扣除。 */
     if (!paused && current - s_run_started_ms >= COMPETITION_RUN_LIMIT_MS) {
@@ -1105,6 +1162,24 @@ static void competition_update(void)
                 abort_locked(COMPETITION_ERROR_TIMEOUT);
             } else {
                 update_manipulator_state(false);
+            }
+            break;
+        case COMPETITION_PLACE_READY:
+            if (manipulator_update() == MANIPULATOR_ERROR) {
+                abort_locked(COMPETITION_ERROR_MANIPULATOR);
+            } else if (!manipulator_busy()) {
+                /* 已到 0°/运输位，等人工把车定位到落点后点“已定位” */
+                change_state(COMPETITION_PLACE_WAIT);
+            }
+            break;
+        case COMPETITION_PLACE_WAIT:
+            /* 什么都不做：允许网页手动驾驶底盘，等 place_go */
+            break;
+        case COMPETITION_PLACE_ONE:
+            if (current - s_state_started_ms > COMPETITION_ACTION_TIMEOUT_MS) {
+                abort_locked(COMPETITION_ERROR_TIMEOUT);
+            } else {
+                update_place_one();
             }
             break;
         case COMPETITION_BLIND_MOVE:
@@ -1192,6 +1267,7 @@ esp_err_t competition_start(void)
         apply_config();
         s_error = COMPETITION_ERROR_NONE;
         s_batch_picks = 0;
+        s_batch_places = 0;
         s_blind_arrived = false;
         s_search_moving = false;
         s_picked_count = 0;
@@ -1241,6 +1317,7 @@ static esp_err_t start_pick_batch(uint8_t picks)
         apply_config();
         s_error = COMPETITION_ERROR_NONE;
         s_batch_picks = picks;
+        s_batch_places = 0;
         s_blind_arrived = false;
         s_search_moving = false;
         s_picked_count = 0;
@@ -1269,6 +1346,99 @@ esp_err_t competition_pick_once(void)
 esp_err_t competition_pick_two(void)
 {
     return start_pick_batch(2);
+}
+
+/**
+ * @brief 一键摆放：按托盘颜色台账自动识别已装物料，按底座角度升序取料。
+ *
+ * 机械臂先到 0°/运输位，随后进入 PLACE_WAIT；人工定位后由 place_go 触发一件。
+ * 不依赖 K230，也不清空颜色台账（那是取料流程负责记录的）。
+ */
+esp_err_t competition_place_start(void)
+{
+    if (safety_is_stopped()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    esp_err_t result = ESP_OK;
+    if (s_running) {
+        result = ESP_ERR_INVALID_STATE;
+    } else {
+        tray_status_t tray;
+        tray_controller_get_status(&tray);
+        uint8_t candidates[TRAY_SLOT_COUNT];
+        uint8_t count = 0;
+        for (uint8_t i = 0; i < TRAY_SLOT_COUNT; ++i) {
+            if (tray.colors[i] != VISION_COLOR_UNKNOWN) {
+                candidates[count++] = i;
+            }
+        }
+        if (count == 0) {
+            /* 没有颜色台账就无法知道哪些槽有料；请先完成一次取料 */
+            result = ESP_ERR_INVALID_STATE;
+        } else {
+            /* 按底座角度从小到大排序：先取角度小的那个 */
+            for (uint8_t i = 0; i < count; ++i) {
+                uint8_t best = i;
+                for (uint8_t j = (uint8_t)(i + 1); j < count; ++j) {
+                    if (s_config.manipulator.tray_angles[candidates[j]] <
+                        s_config.manipulator.tray_angles[candidates[best]]) {
+                        best = j;
+                    }
+                }
+                if (best != i) {
+                    uint8_t tmp = candidates[i];
+                    candidates[i] = candidates[best];
+                    candidates[best] = tmp;
+                }
+            }
+            for (uint8_t i = 0; i < count; ++i) {
+                s_place_order[i] = candidates[i];
+            }
+            s_place_order_count = count;
+            s_batch_places = count;
+            s_batch_picks = 0;   /* 网页显示改为摆放进度 */
+            stepper_set_chassis_enable(true);
+            stepper_set_lift_enable(true);
+            chassis_stop();
+            apply_config();
+            s_error = COMPETITION_ERROR_NONE;
+            s_placed_count = 0;
+            s_current_color = VISION_COLOR_UNKNOWN;
+            s_required_color = VISION_COLOR_UNKNOWN;
+            s_debug_paused = false;
+            s_resume_pending = false;
+            s_resume_crossing = false;
+            s_pause_started_ms = 0;
+            s_run_started_ms = now_ms();
+            s_running = true;
+            change_state(COMPETITION_PLACE_READY);
+        }
+    }
+    xSemaphoreGive(s_lock);
+    return result;
+}
+
+esp_err_t competition_place_go(void)
+{
+    if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    esp_err_t result = ESP_ERR_INVALID_STATE;
+    if (s_running && s_state == COMPETITION_PLACE_WAIT) {
+        change_state(COMPETITION_PLACE_ONE);
+        result = ESP_OK;
+    }
+    xSemaphoreGive(s_lock);
+    return result;
+}
+
+bool competition_place_waiting(void)
+{
+    /* 无锁读取：HTTP 手动驾驶命令不能被状态机锁阻塞 */
+    return s_running && s_state == COMPETITION_PLACE_WAIT;
 }
 
 void competition_abort(competition_error_t error)
@@ -1405,6 +1575,7 @@ void competition_get_status(competition_status_t *out)
         .picked_count = s_picked_count,
         .placed_count = s_placed_count,
         .batch_picks = s_batch_picks,
+        .batch_places = s_batch_places,
         .align_iterations = s_align_iterations,
         .current_color = s_current_color,
         .required_color = s_required_color,
@@ -1595,8 +1766,8 @@ const char *competition_state_name(competition_state_t state)
         "SOURCE_PREP", "SOURCE_IDENTIFY", "SOURCE_ALIGN", "SOURCE_PICK_LOAD",
         "SOURCE_INDEX",
         "TARGET_TRAVEL", "TARGET_BRAKE", "TARGET_IDENTIFY", "TARGET_ALIGN",
-        "TARGET_SELECT", "TARGET_PLACE", "BLIND_MOVE", "DEBUG_PAUSE",
-        "FINISHED", "ABORTED",
+        "TARGET_SELECT", "TARGET_PLACE", "PLACE_READY", "PLACE_WAIT",
+        "PLACE_ONE", "BLIND_MOVE", "DEBUG_PAUSE", "FINISHED", "ABORTED",
     };
     return (state <= COMPETITION_ABORTED) ? names[state] : "UNKNOWN";
 }

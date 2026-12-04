@@ -12,6 +12,8 @@ typedef enum {
     MANIPULATOR_OP_STOW = 0,
     MANIPULATOR_OP_PICK_AND_LOAD,
     MANIPULATOR_OP_UNLOAD_AND_PLACE,
+    MANIPULATOR_OP_PLACE_READY,   /* 人工定位前：夹爪张开、Z 运输位、底座 0° */
+    MANIPULATOR_OP_PLACE_ONE,     /* 从托盘取 1 个物料并放到 0° 地面，结束后停在 0° */
 } manipulator_operation_t;
 
 typedef enum {

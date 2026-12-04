@@ -35,6 +35,17 @@ static const manipulator_action_t s_unload_place_script[] = {
     ACTION_Z_TRANSPORT, ACTION_BASE_PLACE, ACTION_Z_GROUND_PLACE,
     ACTION_GRIPPER_OPEN, ACTION_Z_TRANSPORT, ACTION_BASE_STOW,
 };
+/* 人工定位前：保证夹爪张开、Z 在工位上、底座转到 0°（放料位） */
+static const manipulator_action_t s_place_ready_script[] = {
+    ACTION_GRIPPER_OPEN, ACTION_Z_TRANSPORT, ACTION_BASE_PLACE,
+};
+/* 摆放一个物料：托盘取料 → 0° → 降到“工位下” → 松开 → 回“工位上”；
+   结束后停在 0°/运输位，不回收臂，便于人工再次定位后取下一个。 */
+static const manipulator_action_t s_place_one_script[] = {
+    ACTION_BASE_TRAY, ACTION_Z_TRAY, ACTION_GRIPPER_CLOSED,
+    ACTION_Z_TRANSPORT, ACTION_BASE_PLACE, ACTION_Z_GROUND_PICK,
+    ACTION_GRIPPER_OPEN, ACTION_Z_TRANSPORT,
+};
 
 static manipulator_config_t s_config;
 static manipulator_status_t s_status;
@@ -107,6 +118,14 @@ esp_err_t manipulator_start(manipulator_operation_t operation)
         case MANIPULATOR_OP_UNLOAD_AND_PLACE:
             s_script = s_unload_place_script;
             s_script_length = sizeof(s_unload_place_script) / sizeof(s_unload_place_script[0]);
+            break;
+        case MANIPULATOR_OP_PLACE_READY:
+            s_script = s_place_ready_script;
+            s_script_length = sizeof(s_place_ready_script) / sizeof(s_place_ready_script[0]);
+            break;
+        case MANIPULATOR_OP_PLACE_ONE:
+            s_script = s_place_one_script;
+            s_script_length = sizeof(s_place_one_script) / sizeof(s_place_one_script[0]);
             break;
         default:
             return ESP_ERR_INVALID_ARG;

@@ -2,7 +2,7 @@
 
 > 更新：2026-12-04
 > 分支：`main`；远端：`origin` = `ssh.github.com:PeterGriffin945/gzhu_xiaogongxun.git`
-> 最近代码提交：本次提交（K230 靶环改为灰度霍夫圆）
+> 最近代码提交：本次提交（一键摆放物料：人工定位 + 托盘顺序取料）
 > 工作区：HANDOFF 本次更新后应无功能改动；`?? .security/`、`?? main/photo.jpg` 不要提交。
 
 ---
@@ -20,8 +20,9 @@
   靶环 `TARGET_*` 与 `UNLOAD_AND_PLACE` 保留但不会进入。
 - 网页：
   - “取料装盘”：启动/中止、一键应用标定、**一键抓取（单个物料，第二趟）**、
-    **一键抓取（两件，第一趟）**、人工调试折叠区、
-    视觉提示、执行顺序流程图与“第 n/总数 / 盲走步进”进度提示。
+    **一键抓取（两件，第一趟）**、**一键摆放物料**（人工定位 + 网页确认后
+    从托盘取料放到 0° 地面）、人工调试折叠区、视觉提示、
+    执行顺序流程图与“第 n/总数 / 盲走步进”进度提示。
   - “标定流程”：1~14 步竖向流程；每步可“确认执行/确定保存”；
     Z 用 ▲/▼ 点动，舵机填目标角度；回车=执行。
     **同一标签只标定一次**：前面保存过的标签（如“升回工位上”“松开夹爪”）
@@ -92,7 +93,7 @@ idf.py build
 idf.py -p COMx flash monitor
 ```
 
-最近构建：`helloworld.bin = 0xFB4F0`，0 warning / 0 error，app 分区剩余 33%。
+最近构建：`helloworld.bin = 0xFC390`，0 warning / 0 error，app 分区剩余 33%。
 
 > 本机 Git Bash 调用 PowerShell 时需 `Remove-Item Env:MSYSTEM`，否则 idf.py 会打印 MSys 警告。
 
@@ -203,6 +204,28 @@ ARM_STOW → SOURCE_PREP → SOURCE_IDENTIFY → SOURCE_ALIGN → SOURCE_PICK_LO
 - 进度提示按 `batch` 显示“当前抓取第 n/2 个”（两件抓）或 n/1、n/3；
   盲走阶段显示“盲走步进 X mm（前进/后退）→ 准备第 n/总数 个物料”。
 
+### 一键摆放物料（`cmd=place_start` / `cmd=place_go`）
+
+不依赖 K230，全程人工定位；启动后：
+
+```
+PLACE_READY：夹爪张开 → Z 工位上 → 底座 0°
+→ PLACE_WAIT：等网页“已定位，开始摆放”（期间允许手动驾驶底盘）
+→ PLACE_ONE：按托盘角度“从小到大”选一个已装槽
+   转底座到该槽 → 降 z_tray（工位中）→ 夹紧 → 升 z_transport（工位上）
+   → 转回 base_place(0°) → 降 z_ground_pick（工位下）→ 松开
+   → 升 z_transport
+→ 还有物料：回 PLACE_WAIT，停在 0°/工位上，人工把车开到下一个落点后再点“已定位”
+→ 放完：FINISHED（停在 0°/工位上）
+```
+
+- 已装物料数/槽位来自取料时记录的托盘颜色台账；**启动时不会清空台账**。
+- 第一次摆放前按底座角度升序排好；两件时先取角度小的槽，再取另一个。
+- 启动只要求急停未锁存且没有流程在跑；自动打开底盘/升降 EN；
+  不检查标定确认、Z 零点、K230 在线。
+- 台账为空（例如取料后断过电）会拒绝启动并提示先取料。
+- `PLACE_WAIT` 期间手动驾驶的时间不计入 6 分钟总时限。
+
 调试模式：循迹到横线停车（`DEBUG_PAUSE`），人工遥控/执行/跳过；
 `/api/competition/cmd?cmd=execute` 执行本站脚本。
 
@@ -291,6 +314,8 @@ vx = VISION_SIGN_VX * vision_y_sign * error_y * VISION_MM_PER_PX * kp / 1000;
 - Z：`z_transport=0`、`z_ground_pick=96000`、`z_tray=40000`、
   `z_ground_place=96000`、`z_min=-160000`、`z_max=160000`。
   - 实际以网页“参数汇总”为准；**zpick/ztray 应低于 ztrans**（通常为负）。
+  - 一键摆放的落地高度用 `z_ground_pick`（网页“工位下”），底座角度用
+    `base_place`（默认 0°）；旧 `UNLOAD_AND_PLACE` 仍用 `z_ground_place`。
 - 底座：`base_stow=90`、`base_pick=0`、`base_place=0`（保留）；`tray_angles={96,140,180}`。
 - 夹爪：`gripper_open=120`、`gripper_closed=60`、`gripper_min_deg=0`。
 - 稳定/速度：`base_settle_ms=700`、`gripper_settle_ms=300`、`lift_speed_sps=6400`。
