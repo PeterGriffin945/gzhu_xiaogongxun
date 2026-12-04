@@ -24,6 +24,15 @@
 /* 到站预备：底座 90°→0° 约 3s，再加缓动/稳定时间；10s 足够发现卡死。 */
 #define COMPETITION_PREP_TIMEOUT_MS 10000
 
+/* 识别阶段小步搜索：盲走到位后仍看不到物料时，朝摄像头画面“上方”
+   （图像 Y 上方 → Vx，即车右）每次平移 10mm，速度 300 微步/秒。
+   每步停稳后重新识别；累计搜索 200mm 仍失败则按识别超时中止。 */
+#define COMPETITION_SEARCH_STEP_MM 10.0f
+#define COMPETITION_SEARCH_SPEED_SPS 300.0f
+#define COMPETITION_SEARCH_WAIT_MS 800
+#define COMPETITION_SEARCH_SETTLE_MS 300
+#define COMPETITION_SEARCH_MAX_MM 200
+
 /* K230 摄像头在车体上旋转 90° 安装（实测）：
    图像 X（左右）→ 底盘前后，图像 Y（上下）→ 底盘左右。
    dx < 0（画面左）→ Vy > 0（前进）；dy < 0（画面上）→ Vx > 0（右移）。
@@ -32,7 +41,10 @@
 #define VISION_SIGN_VX (-1.0f)
 #define VISION_NEAR_PX 50          /* 接近准星的像素范围 */
 #define VISION_NEAR_MAX_SPS 600.0f /* 近距离最大轮速，抑制麦轮惯性超调 */
-#define VISION_FAR_MAX_SPS 900.0f  /* 远距离最大轮速（视觉对位硬限） */
+#define VISION_FAR_MAX_SPS 700.0f  /* 远距离最大轮速（视觉对位硬限） */
+/* 识别小步搜索方向：默认朝画面“上方”（与视觉修正方向一致）；
+   实车若方向反了改 -1，不影响正常对位。 */
+#define VISION_SEARCH_DIR_SIGN 1.0f
 /* 升降速度最低可调到 100 步/秒，6000 步单程就要 60s；给整个取放动作留足余量。 */
 #define COMPETITION_ACTION_TIMEOUT_MS 180000
 #define COMPETITION_BRAKE_TIMEOUT_MS 1800
@@ -82,6 +94,12 @@ static station_detector_t s_station;
 static int64_t s_state_started_ms;
 static int64_t s_run_started_ms;
 static int64_t s_vision_after_ms;
+/* SOURCE_IDENTIFY 小步搜索：进度计时、下一次起步时间、停稳计时与累计距离 */
+static int64_t s_identify_progress_ms;
+static int64_t s_search_ready_ms;
+static int64_t s_search_settle_ms;
+static int32_t s_search_mm;
+static bool s_search_moving;
 static uint32_t s_sensor_seq;
 static int64_t s_sensor_changed_ms;
 static int64_t s_line_seen_ms;
@@ -141,7 +159,7 @@ static void default_config(competition_config_t *config)
         .vision_x_sign = 1,
         .vision_y_sign = 1,
         .align_nudge_mm = 25.0f,   /* 单次对位最大位移 mm */
-        .align_speed_sps = 900.0f,   /* 视觉对位速度上限：900 微步/秒 */
+        .align_speed_sps = 700.0f,   /* 视觉对位速度上限：700 微步/秒 */
         .tray_speed_angle = 75,      /* 普通定时分度：越接近 90 越慢 */
         .tray_index_ms = 2200,       /* 3 槽，每格 120°；按实车再标定 */
         .tray_soft_ms = 300,         /* 柔启动/柔停止，降低起步/停止冲击 */
@@ -383,15 +401,15 @@ static bool enter_state(void)
             s_prep_settle_ms = 0;
             break;
         case COMPETITION_SOURCE_IDENTIFY:
-            s_vision_after_ms = now_ms();
-            if (k230_link_set_mode(VISION_MODE_MATERIAL) != ESP_OK) {
-                abort_locked(COMPETITION_ERROR_VISION_LINK);
-                return false;
-            }
-            break;
         case COMPETITION_TARGET_IDENTIFY:
             s_vision_after_ms = now_ms();
-            if (k230_link_set_mode(VISION_MODE_RING) != ESP_OK) {
+            s_identify_progress_ms = s_vision_after_ms;
+            s_search_mm = 0;
+            s_search_settle_ms = 0;
+            s_search_moving = false;
+            s_search_ready_ms = s_vision_after_ms + COMPETITION_SEARCH_WAIT_MS;
+            if (k230_link_set_mode(s_state == COMPETITION_SOURCE_IDENTIFY
+                                       ? VISION_MODE_MATERIAL : VISION_MODE_RING) != ESP_OK) {
                 abort_locked(COMPETITION_ERROR_VISION_LINK);
                 return false;
             }
@@ -634,29 +652,89 @@ static void update_source_prep(void)
     change_state(COMPETITION_SOURCE_IDENTIFY);
 }
 
+/* 到站识别。物料站看不到目标时，以 300 微步/秒每次平移 10mm 搜索，
+   方向为摄像头画面“上方”（图像 Y 上方对应的 Vx 方向），每步停稳后重试。 */
 static void update_identify(bool source)
 {
-    if (now_ms() - s_state_started_ms > COMPETITION_IDENTIFY_TIMEOUT_MS) {
+    /* 用“无进展”计时：每次成功发起搜索步都会刷新，走满上限再中止。 */
+    if (now_ms() - s_identify_progress_ms > COMPETITION_IDENTIFY_TIMEOUT_MS) {
         abort_locked(COMPETITION_ERROR_VISION_TIMEOUT);
         return;
     }
     vision_mode_t mode = source ? VISION_MODE_MATERIAL : VISION_MODE_RING;
-    if (!k230_link_result_fresh(mode)) {
+    bool fresh = k230_link_result_fresh(mode);
+    if (fresh) {
+        vision_result_t result;
+        k230_link_get_result(&result);
+        if (result.received_ms >= s_vision_after_ms && result.detected && result.stable &&
+            result.color != VISION_COLOR_UNKNOWN &&
+            result.confidence >= s_config.vision_min_confidence) {
+            if (source) {
+                /* 搜索途中看到物料：先停车，再进入对位 */
+                if (s_search_moving ||
+                    chassis_translation_active() || chassis_translation_done()) {
+                    chassis_stop();
+                    s_search_moving = false;
+                }
+                s_current_color = result.color;
+                change_state(COMPETITION_SOURCE_ALIGN);
+            } else {
+                s_required_color = result.color;
+                change_state(COMPETITION_TARGET_ALIGN);
+            }
+            return;
+        }
+    }
+
+    if (!source) {
         return;
     }
-    vision_result_t result;
-    k230_link_get_result(&result);
-    if (result.received_ms < s_vision_after_ms || !result.detected || !result.stable ||
-        result.color == VISION_COLOR_UNKNOWN || result.confidence < s_config.vision_min_confidence) {
+
+    /* 搜索步进行中：等它走完，再停车并留出稳定时间后重新识别 */
+    if (s_search_moving) {
+        if (chassis_translation_active()) {
+            return;
+        }
+        chassis_stop();
+        s_search_moving = false;
+        s_search_settle_ms = now_ms();
+        if (s_search_settle_ms == 0) {
+            s_search_settle_ms = 1;
+        }
         return;
     }
-    if (source) {
-        s_current_color = result.color;
-        change_state(COMPETITION_SOURCE_ALIGN);
-    } else {
-        s_required_color = result.color;
-        change_state(COMPETITION_TARGET_ALIGN);
+    if (s_search_settle_ms != 0) {
+        if (now_ms() - s_search_settle_ms < COMPETITION_SEARCH_SETTLE_MS) {
+            return;
+        }
+        s_search_settle_ms = 0;
+        s_search_ready_ms = now_ms() + COMPETITION_SEARCH_WAIT_MS;
+        return;
     }
+    /* 视觉板没有新帧时不要盲目搜索，由超时兜底 */
+    if (!fresh || now_ms() < s_search_ready_ms) {
+        return;
+    }
+    if (s_search_mm >= COMPETITION_SEARCH_MAX_MM) {
+        abort_locked(COMPETITION_ERROR_VISION_TIMEOUT);
+        return;
+    }
+    if (!stepper_chassis_enabled()) {
+        abort_locked(COMPETITION_ERROR_CHASSIS);
+        return;
+    }
+    /* 画面 Y 上方 = 视觉对位时 error_y<0 的修正方向：-VISION_SIGN_VX * ysign */
+    float dir = VISION_SEARCH_DIR_SIGN * -VISION_SIGN_VX *
+                (float)s_config.vision_y_sign;
+    float step_mm = (dir >= 0.0f) ? COMPETITION_SEARCH_STEP_MM
+                                 : -COMPETITION_SEARCH_STEP_MM;
+    if (chassis_start_translation(step_mm, 0.0f,
+                                  COMPETITION_SEARCH_SPEED_SPS) == ESP_OK) {
+        s_search_moving = true;
+        s_search_mm += (int32_t)COMPETITION_SEARCH_STEP_MM;
+        s_identify_progress_ms = now_ms();
+    }
+    /* INVALID_STATE：上一段仍在低速停稳，下一拍重试 */
 }
 
 static void update_alignment(bool source)

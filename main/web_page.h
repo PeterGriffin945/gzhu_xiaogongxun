@@ -295,8 +295,9 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
       <button id="compAbort" class="stop">■ 全局中止</button>
     </div>
     <div class="statusline" style="color:var(--dim)">
-      一键抓取只在 SOURCE_ALIGN 阶段驱动底盘；若状态一直停在 SOURCE_IDENTIFY，
-      说明 K230 没识别到物料，先看 K230 屏幕的 raw/pass 色块数。<br>
+      一键抓取在 SOURCE_IDENTIFY（看不到物料时 10mm 小步搜索）和 SOURCE_ALIGN
+      阶段会驱动底盘，请保持周围安全；若长时间停在 SOURCE_IDENTIFY，
+      先看 K230 屏幕的 raw/pass 色块数。<br>
       三连抓从第 1 个物料前直接开始，每抓完 1 个按下方“间距 mm”盲走一步
       （正数=前进 Vy&gt;0，即画面左侧方向），抓满 3 个后结束。<br>
       装盘顺序固定为<b>最里侧 → 外侧</b>：第 1 个 → 3 号槽（180°），
@@ -563,7 +564,7 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
         <label class="field">最低置信度<input type="number" data-cfg="minconf"></label>
         <label class="field">图像 X → 前后 ±1<input type="number" data-cfg="xsign"></label>
         <label class="field">图像 Y → 左右 ±1<input type="number" data-cfg="ysign"></label>
-        <label class="field">对位最大轮速 步/秒（硬限 900）<input type="number" data-cfg="asps"></label>
+        <label class="field">对位最大轮速 步/秒（硬限 700）<input type="number" data-cfg="asps"></label>
       </div>
       <div class="btnrow" style="margin-top:6px">
         <button id="reticleApply" class="primary" style="flex:1 1 100%">🎯 应用准星（实时，不确认标定）</button>
