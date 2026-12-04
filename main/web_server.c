@@ -615,6 +615,35 @@ static esp_err_t competition_command_handler(httpd_req_t *req)
         err = competition_debug_vision();
     } else if (strcmp(command, "odom_reset") == 0) {
         chassis_reset_odometry();
+    } else if (strcmp(command, "step_from_odom") == 0) {
+        /* 盲走间距标定：在 1 号物料处里程清零，手动遥控到 2 号物料处，
+           把当前里程 Y（mm）记录为 source_step_mm 并写入 NVS。 */
+        if (!manual_allowed_or_debug(req)) {
+            return ESP_OK;
+        }
+        float ox = 0.0f, oy = 0.0f;
+        chassis_get_odometry(&ox, &oy);
+        int32_t mm = (int32_t)lroundf(oy);
+        if (mm == 0) {
+            return send_err(req, "{\"ok\":0,\"msg\":\"里程 Y 为 0：请先清零，再手动移动到下一个物料处\"}");
+        }
+        competition_config_t cfg = { 0 };
+        competition_get_config(&cfg);
+        cfg.source_step_mm = mm;
+        competition_status_t st = { 0 };
+        competition_get_status(&st);
+        err = competition_set_config(&cfg, st.config_confirmed);
+        if (err == ESP_OK) {
+            settings_save_competition(&cfg, st.config_confirmed);
+        } else {
+            return send_err(req, "{\"ok\":0,\"msg\":\"记录失败：请先停止自动流程/物料盘\"}");
+        }
+        char sbuf[96];
+        int sn = snprintf(sbuf, sizeof(sbuf),
+                          "{\"ok\":1,\"sstep\":%" PRId32 ",\"odom_y\":%.1f}", mm, oy);
+        httpd_resp_set_type(req, "application/json");
+        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+        return httpd_resp_send(req, sbuf, sn);
     } else {
         /* 调试暂停时也允许人工转盘选槽，方便靶环站放置取料 */
         if (!manual_allowed_or_debug(req)) {

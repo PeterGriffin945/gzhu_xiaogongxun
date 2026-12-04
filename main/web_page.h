@@ -344,8 +344,10 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
       标完点最下方“保存全部标定”。
     </div>
     <div class="hint" style="margin-top:0">
-      按 1~14 的顺序走：填目标 → 回车或点“确认执行” → 到位 → 点“确定保存”。
-      标有“（点动）”的“升回工位上”只移动，不需要保存。
+      按 1~14 的顺序走：填目标 → 回车或点“确认执行” → 到位 → 点“确定保存”。<br>
+      <b>同一个标签只需标定一次</b>：前面保存过的标签，后面再次出现时
+      （如“升回工位上”“松开夹爪”）只保留一个“执行到已标定值”按钮，不再重复填写/保存；
+      要修改就回到该标签第一次出现的那一步重新标定。
     </div>
 
     <div class="steps">
@@ -535,10 +537,18 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
         <label class="field">横线 → 1 号物料 mm<input type="number" data-cfg="senter"></label>
         <label class="field">抓完后盲走间距 mm（1→2、2→3；正=前进）<input type="number" data-cfg="sstep"></label>
       </div>
+      <div class="btnrow" style="margin-top:6px">
+        <button id="stepOdomZero" class="ghost">① 在 1 号物料处里程清零</button>
+        <button id="stepRecord" class="primary">② 到 2 号物料后记录里程 Y 为间距</button>
+      </div>
+      <div class="statusline" id="stepCalibInfo" style="color:var(--dim);margin-top:2px">
+        当前里程 Y：-- mm
+      </div>
       <div class="hint" style="margin-top:2px">
-        <b>source_step_mm</b>：三连抓每抓完 1 个后定步盲走的距离，
-        正数 = 底盘前进（Vy&gt;0，画面左侧方向），负数 = 后退。
-        改完点最下方“保存全部标定”写入 NVS（tuning/comp），现场实测相邻物料间距后填写。
+        <b>source_step_mm</b>：三连抓每抓完 1 个后定步盲走的距离。
+        标定方法：车停在 1 号物料处点①清零 → 手动遥控到 2 号物料处对好 →
+        点②把里程 Y 记为间距并写入 NVS（tuning/comp）。
+        正数 = 前进（Vy&gt;0，画面左侧方向），负数 = 后退；也可直接在输入框手改后“保存全部标定”。
       </div>
     </div>
 
@@ -1359,12 +1369,82 @@ async function calibJog(p, row, dir) {
 async function calibSave(p) {
   const j = await api(`/api/competition/teach?step=${encodeURIComponent(p)}`);
   if (j.ok) {
+    markCalibTag(p);
     calibSay(`已保存 ${p} = ${calibFmt(p, j.value)}（已写入 Flash）`);
     await pollComp();
     recordPose("标定 " + (PLABEL[p] || p));
   } else {
     calibSay(j.msg || "保存失败");
   }
+}
+
+/* 相同标签只标定一次：后续重复出现的行简化为单个“执行到已标定值”按钮。
+   已标定状态 = 本次/以前保存过该标签（localStorage）或整份标定已确认（cfgok）。 */
+const CALIB_TAGS_KEY = "armCalibTagsV1";
+let calibTags = {};
+try { calibTags = JSON.parse(localStorage.getItem(CALIB_TAGS_KEY) || "{}") || {}; }
+catch (e) { calibTags = {}; }
+if (!calibTags || typeof calibTags !== "object") calibTags = {};
+function markCalibTag(p) {
+  calibTags[p] = 1;
+  try { localStorage.setItem(CALIB_TAGS_KEY, JSON.stringify(calibTags)); } catch (e) {}
+}
+function calibTagDone(p) {
+  return !!calibTags[p] || !!(S.comp && S.comp.cfgok);
+}
+function buildCalibDedup() {
+  const seen = new Set();
+  document.querySelectorAll(".steps .crow[data-row]").forEach(row => {
+    const tag = row.dataset.row;
+    if (!seen.has(tag)) { seen.add(tag); return; }
+    if (row.dataset.dupApplied === "1") return;
+    row.dataset.dupApplied = "1";
+    const inp = row.querySelector("input");
+    if (inp) inp.remove();
+    row.querySelectorAll("button").forEach(b => b.remove());
+    const lbl = row.querySelector(".clbl");
+    if (lbl) lbl.textContent = lbl.textContent.replace("（点动）", "（已标定）");
+    const btn = document.createElement("button");
+    btn.className = "primary";
+    btn.dataset.act = "execfixed";
+    btn.dataset.p = tag;
+    btn.textContent = PKIND[tag] === "z" ? "▶ 执行到已标定 Z" : "▶ 执行到已标定角度";
+    btn.title = "先在前面的步骤保存该标签，再点此执行";
+    row.appendChild(btn);
+  });
+  refreshCalibDedup();
+}
+function refreshCalibDedup() {
+  document.querySelectorAll('button[data-act="execfixed"]').forEach(b => {
+    b.disabled = !calibTagDone(b.dataset.p);
+  });
+}
+buildCalibDedup();
+
+/* 执行重复标签：Z 行按已标定绝对位置计算相对步数；舵机行直接转到已标定角度 */
+async function calibExecFixed(p) {
+  const cfg = (S.comp && S.comp.cfg) || {};
+  const raw = cfg[p];
+  if (raw === undefined || raw === null) {
+    calibSay("暂无已标定值，请先完成前面的标定");
+    return;
+  }
+  if (PKIND[p] === "z") {
+    const target = Math.round(raw);
+    const cur = Math.round((S.comp && S.comp.zpos) || 0);
+    const delta = target - cur;
+    if (delta === 0) { calibSay(`已在已标定高度 ${target} 步`); return; }
+    const j = await api(`/api/lift_step?steps=${delta}`);
+    calibSay(j.ok
+      ? `已执行：移动到已标定工位上 ${target} 步（${delta > 0 ? "上升" : "下降"} ${Math.abs(delta)} 步）`
+      : (j.msg || "执行被拒绝"));
+  } else {
+    const a = Math.round(raw);
+    const ch = PKIND[p] === "grip" ? 8 : 0;
+    const j = await api(`/api/servo?ch=${ch}&a=${a}`);
+    calibSay(j.ok ? `已执行：转到已标定角度 ${a}°` : (j.msg || "执行被拒绝"));
+  }
+  await pollComp();
 }
 
 $("calibCard").addEventListener("click", async ev => {
@@ -1379,8 +1459,29 @@ $("calibCard").addEventListener("click", async ev => {
     await calibJog(b.dataset.p, row, -1);
   } else if (b.dataset.act === "save") {
     await calibSave(b.dataset.p);
+  } else if (b.dataset.act === "execfixed") {
+    await calibExecFixed(b.dataset.p);
   }
 });
+
+/* 抓取间距标定：1 号处清零 → 手动到 2 号 → 记录里程 Y */
+$("stepOdomZero").onclick = async () => {
+  const j = await api("/api/competition/cmd?cmd=odom_reset");
+  calibSay(j.ok ? "里程已清零：请手动遥控到 2 号物料处对好" : (j.msg || "清零失败"));
+  await pollComp();
+};
+$("stepRecord").onclick = async () => {
+  const j = await api("/api/competition/cmd?cmd=step_from_odom");
+  if (j.ok) {
+    const el = document.querySelector('[data-cfg="sstep"]');
+    if (el) el.value = j.sstep;
+    calibSay(`已记录抓取间距 source_step_mm = ${j.sstep} mm（已写入 Flash）`);
+    S.cfgEditing = false;
+    await pollComp();
+  } else {
+    calibSay(j.msg || "记录失败");
+  }
+};
 
 /* 回车：舵机行 = 确认执行；Z 行 = 正数上升、负数下降 */
 $("calibCard").addEventListener("keydown", ev => {
@@ -1705,6 +1806,9 @@ function renderComp(j) {
   const odom = j.odom || { x: 0, y: 0 };
   $("odomInfo").textContent = `里程：X ${Math.round(odom.x)} mm / Y ${Math.round(odom.y)} mm` +
     `（${j.dmode ? "调试：横线处清零后手动盲走，把 Y 填进标定" : "比赛模式"}）`;
+  $("stepCalibInfo").textContent =
+    `当前里程 Y：${Math.round(odom.y)} mm（1 号处清零 → 到 2 号 → 点②记录）`;
+  refreshCalibDedup();
   $("debugVision").disabled = !j.dbg;
 
   const aim = j.aim || { dx: 0, dy: 0, mmx: 0, mmy: 0, aligned: 0, tol: 0 };

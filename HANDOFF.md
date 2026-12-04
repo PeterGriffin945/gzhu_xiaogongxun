@@ -2,7 +2,7 @@
 
 > 更新：2026-12-04
 > 分支：`main`；远端：`origin` = `ssh.github.com:PeterGriffin945/gzhu_xiaogongxun.git`
-> 最近代码提交：本次提交（`cmd=pick_three` 一键三连抓）
+> 最近代码提交：本次提交（`pick_three` 三连抓 + 标定页去重 / 间距标定）
 > 工作区：HANDOFF 本次更新后应无功能改动；`?? .security/`、`?? main/photo.jpg` 不要提交。
 
 ---
@@ -22,6 +22,8 @@
     视觉提示、执行顺序流程图与“第 n/3 个 / 盲走步进”进度提示。
   - “标定流程”：1~14 步竖向流程；每步可“确认执行/确定保存”；
     Z 用 ▲/▼ 点动，舵机填目标角度；回车=执行。
+    **同一标签只标定一次**：前面保存过的标签（如“升回工位上”“松开夹爪”）
+    在后面重复出现时只保留一个“执行到已标定值”按钮，不再重复填写/保存。
   - “参数汇总”：所有已保存标定 + 当前位姿 + 位姿记录，可一键复制。
   - “手动调试 / 位姿记录”：CH0/CH8/Z 汇总、一键回零、记录/回放位姿。
   - 运动控制、机械臂舵机、循迹/PID 保留。
@@ -80,7 +82,7 @@ idf.py build
 idf.py -p COMx flash monitor
 ```
 
-最近构建：`helloworld.bin = 0xF8780`，0 warning / 0 error，app 分区剩余 34%。
+最近构建：`helloworld.bin = 0xF9B50`，0 warning / 0 error，app 分区剩余 33%。
 
 > 本机 Git Bash 调用 PowerShell 时需 `Remove-Item Env:MSYSTEM`，否则 idf.py 会打印 MSys 警告。
 
@@ -114,6 +116,18 @@ ESP 网页改动后 Ctrl+F5 强刷。
 
 补充项：底盘横线距离、视觉基准/容差、K230 翻转、高级参数。
 最后点“💾 保存全部标定”确认（等价 `/api/competition/config?confirm=1`）。
+
+### 抓取间距 `source_step_mm` 标定（三连抓盲走距离）
+
+在“补充 · 底盘距离”里：
+
+1. 车停在 **1 号物料**处，点“① 在 1 号物料处里程清零”；
+2. 手动遥控到 **2 号物料**处并对好（正数前进 / 负数后退会自动记录符号）；
+3. 点“② 到 2 号物料后记录里程 Y 为间距”；
+   → `/api/competition/cmd?cmd=step_from_odom` 把里程 Y（mm）写入
+   `source_step_mm` 并保存到 NVS `tuning/comp`。
+
+也可直接在输入框手改，再点“保存全部标定”。三连抓每抓完 1 个就按该值盲走。
 
 ### 重要限制
 
@@ -290,7 +304,7 @@ vx = VISION_SIGN_VX * vision_y_sign * error_y * VISION_MM_PER_PX * kp / 1000;
 ## 11. Git / 不要提交
 
 - 分支：`main`；远端 `origin`（SSH）。
-- 最近代码提交：`f18cd76`；HANDOFF 本次更新随后提交。
+- 最近代码提交：本次提交；HANDOFF 同步更新。
 - **不要提交**：
   - `.security/`
   - `main/photo.jpg`
