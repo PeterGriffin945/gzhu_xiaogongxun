@@ -24,14 +24,15 @@
 /* 到站预备：底座 90°→0° 约 3s，再加缓动/稳定时间；10s 足够发现卡死。 */
 #define COMPETITION_PREP_TIMEOUT_MS 10000
 
-/* 识别阶段小步搜索：盲走到位后仍看不到物料时，朝摄像头画面“上方”
-   （图像 Y 上方 → Vx，即车右）每次平移 10mm，速度 300 微步/秒。
-   每步停稳后重新识别；累计搜索 200mm 仍失败则按识别超时中止。 */
-#define COMPETITION_SEARCH_STEP_MM 10.0f
+/* 盲走后的四向十字微扫：看不到物料时，以停靠点为原点依次试探
+   左→回→右→回→前→回→后→回（横向 25mm、纵向 30mm，低速定步）。
+   仅在 BLIND_MOVE 到达后的 SOURCE_IDENTIFY 触发；首次原地抓取不搜索。 */
+#define COMPETITION_SEARCH_STEP_X_MM 25.0f
+#define COMPETITION_SEARCH_STEP_Y_MM 30.0f
 #define COMPETITION_SEARCH_SPEED_SPS 300.0f
-#define COMPETITION_SEARCH_WAIT_MS 800
+#define COMPETITION_SEARCH_TRIGGER_MS 300
 #define COMPETITION_SEARCH_SETTLE_MS 300
-#define COMPETITION_SEARCH_MAX_MM 200
+#define COMPETITION_SEARCH_STEPS 8
 
 /* K230 摄像头在车体上旋转 90° 安装（实测）：
    图像 X（左右）→ 底盘前后，图像 Y（上下）→ 底盘左右。
@@ -42,9 +43,6 @@
 #define VISION_NEAR_PX 50          /* 接近准星的像素范围 */
 #define VISION_NEAR_MAX_SPS 600.0f /* 近距离最大轮速，抑制麦轮惯性超调 */
 #define VISION_FAR_MAX_SPS 700.0f  /* 远距离最大轮速（视觉对位硬限） */
-/* 识别小步搜索方向：默认朝画面“上方”（与视觉修正方向一致）；
-   实车若方向反了改 -1，不影响正常对位。 */
-#define VISION_SEARCH_DIR_SIGN 1.0f
 /* 升降速度最低可调到 100 步/秒，6000 步单程就要 60s；给整个取放动作留足余量。 */
 #define COMPETITION_ACTION_TIMEOUT_MS 180000
 #define COMPETITION_BRAKE_TIMEOUT_MS 1800
@@ -94,12 +92,13 @@ static station_detector_t s_station;
 static int64_t s_state_started_ms;
 static int64_t s_run_started_ms;
 static int64_t s_vision_after_ms;
-/* SOURCE_IDENTIFY 小步搜索：进度计时、下一次起步时间、停稳计时与累计距离 */
+/* SOURCE_IDENTIFY 四向微扫：进度计时、步序号、停稳/触发计时 */
 static int64_t s_identify_progress_ms;
-static int64_t s_search_ready_ms;
 static int64_t s_search_settle_ms;
-static int32_t s_search_mm;
+static int64_t s_search_wait_ms;   /* 进入识别后至少等待 300ms 再搜索 */
+static uint8_t s_search_step;      /* 0..7 已执行步数；8 = 全部走完 */
 static bool s_search_moving;
+static bool s_blind_arrived;       /* 本次识别是否由 BLIND_MOVE 到达 */
 static uint32_t s_sensor_seq;
 static int64_t s_sensor_changed_ms;
 static int64_t s_line_seen_ms;
@@ -299,6 +298,8 @@ static void abort_locked(competition_error_t error)
 {
     s_running = false;
     s_batch_picks = 0;
+    s_blind_arrived = false;
+    s_search_moving = false;
     s_error = error;
     s_state = COMPETITION_ABORTED;
     s_state_entry = false;
@@ -318,6 +319,8 @@ static void finish_locked(void)
 {
     s_running = false;
     s_batch_picks = 0;
+    s_blind_arrived = false;
+    s_search_moving = false;
     s_error = COMPETITION_ERROR_NONE;
     s_state = COMPETITION_FINISHED;
     s_state_entry = false;
@@ -355,6 +358,8 @@ static void update_blind_move(void)
         return;
     }
     chassis_stop();
+    /* 记录“本站在定步盲走之后”：只有这种到站才启用四向微扫 */
+    s_blind_arrived = true;
     change_state(s_blind_next_state);
 }
 
@@ -404,10 +409,10 @@ static bool enter_state(void)
         case COMPETITION_TARGET_IDENTIFY:
             s_vision_after_ms = now_ms();
             s_identify_progress_ms = s_vision_after_ms;
-            s_search_mm = 0;
+            s_search_step = 0;
             s_search_settle_ms = 0;
             s_search_moving = false;
-            s_search_ready_ms = s_vision_after_ms + COMPETITION_SEARCH_WAIT_MS;
+            s_search_wait_ms = s_vision_after_ms + COMPETITION_SEARCH_TRIGGER_MS;
             if (k230_link_set_mode(s_state == COMPETITION_SOURCE_IDENTIFY
                                        ? VISION_MODE_MATERIAL : VISION_MODE_RING) != ESP_OK) {
                 abort_locked(COMPETITION_ERROR_VISION_LINK);
@@ -652,45 +657,61 @@ static void update_source_prep(void)
     change_state(COMPETITION_SOURCE_IDENTIFY);
 }
 
-/* 到站识别。物料站看不到目标时，以 300 微步/秒每次平移 10mm 搜索，
-   方向为摄像头画面“上方”（图像 Y 上方对应的 Vx 方向），每步停稳后重试。 */
+/**
+ * @brief 到站识别 / 盲走后四向十字微扫
+ *
+ * 仅当本次识别由 BLIND_MOVE 到达（s_blind_arrived）时，等待 300ms
+ * 仍无新鲜 detected 才启动 8 步：左→回→右→回→前→回→后→回。
+ * 任意时刻收到新鲜 detected 立即停车并转 SOURCE_ALIGN；
+ * 首次原地 pick_once/pick_three（未盲走）保持原来的原地等待逻辑。
+ */
 static void update_identify(bool source)
 {
-    /* 用“无进展”计时：每次成功发起搜索步都会刷新，走满上限再中止。 */
+    /* 用“无进展”计时：每次成功发起搜索步都刷新，单步卡死才超时 */
     if (now_ms() - s_identify_progress_ms > COMPETITION_IDENTIFY_TIMEOUT_MS) {
         abort_locked(COMPETITION_ERROR_VISION_TIMEOUT);
         return;
     }
+
     vision_mode_t mode = source ? VISION_MODE_MATERIAL : VISION_MODE_RING;
     bool fresh = k230_link_result_fresh(mode);
+    vision_result_t result = { 0 };
+    bool detected = false;
     if (fresh) {
-        vision_result_t result;
         k230_link_get_result(&result);
-        if (result.received_ms >= s_vision_after_ms && result.detected && result.stable &&
-            result.color != VISION_COLOR_UNKNOWN &&
-            result.confidence >= s_config.vision_min_confidence) {
-            if (source) {
-                /* 搜索途中看到物料：先停车，再进入对位 */
-                if (s_search_moving ||
-                    chassis_translation_active() || chassis_translation_done()) {
+        detected = result.received_ms >= s_vision_after_ms && result.detected &&
+                   result.color != VISION_COLOR_UNKNOWN;
+    }
+
+    if (detected) {
+        bool stable = result.stable &&
+                      result.confidence >= s_config.vision_min_confidence;
+        if (source) {
+            /* 盲走到位后：detected 即立即刹车交给视觉伺服；
+               首次原地抓取仍按原逻辑等稳定 + 置信度。 */
+            if (s_blind_arrived || stable) {
+                if (s_search_moving || chassis_translation_active() ||
+                    chassis_translation_done()) {
                     chassis_stop();
                     s_search_moving = false;
                 }
                 s_current_color = result.color;
                 change_state(COMPETITION_SOURCE_ALIGN);
-            } else {
-                s_required_color = result.color;
-                change_state(COMPETITION_TARGET_ALIGN);
+                return;
             }
+        } else if (stable) {
+            s_required_color = result.color;
+            change_state(COMPETITION_TARGET_ALIGN);
             return;
         }
     }
 
-    if (!source) {
+    /* 只有物料站、且确实由定步盲走到达时才搜索 */
+    if (!source || !s_blind_arrived) {
         return;
     }
 
-    /* 搜索步进行中：等它走完，再停车并留出稳定时间后重新识别 */
+    /* 当前搜索步进行中：等它走完，停车并留出视觉稳定时间 */
     if (s_search_moving) {
         if (chassis_translation_active()) {
             return;
@@ -708,30 +729,41 @@ static void update_identify(bool source)
             return;
         }
         s_search_settle_ms = 0;
-        s_search_ready_ms = now_ms() + COMPETITION_SEARCH_WAIT_MS;
-        return;
+        s_search_wait_ms = 0;
     }
-    /* 视觉板没有新帧时不要盲目搜索，由超时兜底 */
-    if (!fresh || now_ms() < s_search_ready_ms) {
-        return;
-    }
-    if (s_search_mm >= COMPETITION_SEARCH_MAX_MM) {
+    if (s_search_step >= COMPETITION_SEARCH_STEPS) {
+        /* 8 步往返走完仍无线索：结束，避免继续跑偏 */
         abort_locked(COMPETITION_ERROR_VISION_TIMEOUT);
+        return;
+    }
+    if (now_ms() < s_search_wait_ms) {
+        return;
+    }
+    /* 视觉帧不新鲜时不要盲目搜索，由无进展超时兜底 */
+    if (!fresh) {
         return;
     }
     if (!stepper_chassis_enabled()) {
         abort_locked(COMPETITION_ERROR_CHASSIS);
         return;
     }
-    /* 画面 Y 上方 = 视觉对位时 error_y<0 的修正方向：-VISION_SIGN_VX * ysign */
-    float dir = VISION_SEARCH_DIR_SIGN * -VISION_SIGN_VX *
-                (float)s_config.vision_y_sign;
-    float step_mm = (dir >= 0.0f) ? COMPETITION_SEARCH_STEP_MM
-                                 : -COMPETITION_SEARCH_STEP_MM;
-    if (chassis_start_translation(step_mm, 0.0f,
-                                  COMPETITION_SEARCH_SPEED_SPS) == ESP_OK) {
+
+    /* 以盲走停靠点为原点：1 左 / 2 回 / 3 右 / 4 回 / 5 前 / 6 回 / 7 后 / 8 回 */
+    float dx = 0.0f, dy = 0.0f;
+    switch (s_search_step) {
+        case 0: dx = -COMPETITION_SEARCH_STEP_X_MM; break; /* 左：画面下方 */
+        case 1: dx =  COMPETITION_SEARCH_STEP_X_MM; break; /* 回原点 */
+        case 2: dx =  COMPETITION_SEARCH_STEP_X_MM; break; /* 右：画面上方 */
+        case 3: dx = -COMPETITION_SEARCH_STEP_X_MM; break; /* 回原点 */
+        case 4: dy =  COMPETITION_SEARCH_STEP_Y_MM; break; /* 前：画面左侧 */
+        case 5: dy = -COMPETITION_SEARCH_STEP_Y_MM; break; /* 回原点 */
+        case 6: dy = -COMPETITION_SEARCH_STEP_Y_MM; break; /* 后：画面右侧 */
+        case 7: dy =  COMPETITION_SEARCH_STEP_Y_MM; break; /* 回原点 */
+        default: break;
+    }
+    if (chassis_start_translation(dx, dy, COMPETITION_SEARCH_SPEED_SPS) == ESP_OK) {
         s_search_moving = true;
-        s_search_mm += (int32_t)COMPETITION_SEARCH_STEP_MM;
+        s_search_step++;
         s_identify_progress_ms = now_ms();
     }
     /* INVALID_STATE：上一段仍在低速停稳，下一拍重试 */
@@ -1063,6 +1095,8 @@ esp_err_t competition_start(void)
         apply_config();
         s_error = COMPETITION_ERROR_NONE;
         s_batch_picks = 0;
+        s_blind_arrived = false;
+        s_search_moving = false;
         s_picked_count = 0;
         s_placed_count = 0;
         s_current_color = VISION_COLOR_UNKNOWN;
@@ -1124,6 +1158,8 @@ static esp_err_t start_pick_batch(uint8_t picks)
         apply_config();
         s_error = COMPETITION_ERROR_NONE;
         s_batch_picks = picks;
+        s_blind_arrived = false;
+        s_search_moving = false;
         s_picked_count = 0;
         s_placed_count = 0;
         s_current_color = VISION_COLOR_UNKNOWN;

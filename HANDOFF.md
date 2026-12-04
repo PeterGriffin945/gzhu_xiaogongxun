@@ -2,7 +2,7 @@
 
 > 更新：2026-12-04
 > 分支：`main`；远端：`origin` = `ssh.github.com:PeterGriffin945/gzhu_xiaogongxun.git`
-> 最近代码提交：本次提交（`pick_three` 三连抓 + 标定页去重 / 间距标定）
+> 最近代码提交：本次提交（盲走后四向十字微扫搜索，替代单向右移）
 > 工作区：HANDOFF 本次更新后应无功能改动；`?? .security/`、`?? main/photo.jpg` 不要提交。
 
 ---
@@ -37,8 +37,10 @@
   - 图像 X → 底盘前后 `Vy`；图像 Y → 底盘左右 `Vx`。
   - `dx<0`（画面左）→ 前进；`dy<0`（画面上）→ 右移。
   - 远距 700 微步/秒硬限；接近准星（<50px）增益减半、限速 600 微步/秒。
-  - 盲走到位后若识别不到物料，朝画面“上方”以 300 微步/秒每次移动 10mm 搜索，
-    停稳后再识别；累计 200mm 仍未找到则按识别超时中止。
+  - 盲走到位后若识别不到物料，等待 300ms 后做**四向十字微扫**：
+    左 25 → 回 → 右 25 → 回 → 前 30 → 回 → 后 30 → 回（300 微步/秒）；
+    任意时刻收到新鲜 `detected` 立即刹车并转视觉对位；8 步走完仍无则中止。
+    仅“盲走到达”的识别会触发，首次原地 `pick_once/pick_three` 不搜索。
 
 ---
 
@@ -86,7 +88,7 @@ idf.py build
 idf.py -p COMx flash monitor
 ```
 
-最近构建：`helloworld.bin = 0xF9DF0`，0 warning / 0 error，app 分区剩余 33%。
+最近构建：`helloworld.bin = 0xF9F00`，0 warning / 0 error，app 分区剩余 33%。
 
 > 本机 Git Bash 调用 PowerShell 时需 `Remove-Item Env:MSYSTEM`，否则 idf.py 会打印 MSys 警告。
 
@@ -151,7 +153,8 @@ MANUAL
 → BLIND_MOVE(source_enter_mm)
 → SOURCE_PREP：先把 Z 升到运输位，停稳后底座转 base_pick(0°)，再等 base_settle_ms
 → SOURCE_IDENTIFY：K230 MATERIAL，等稳定颜色/置信度；
-    若看不到物料，朝画面“上方”以 300 微步/秒每次移 10mm 搜索（上限 200mm）
+    若看不到物料，300ms 后做四向十字微扫（左/右 25mm、前/后 30mm，往返 8 步），
+    期间 detected 立即停车对位，8 步走完仍无则中止
 → SOURCE_ALIGN：按 vx/vy 速度平移，进入准星/容差后停车
 → SOURCE_PICK_LOAD：
     底座 0° → 下降到 z_ground_pick → 夹爪张开 → 夹紧
@@ -181,7 +184,7 @@ ARM_STOW → SOURCE_PREP → SOURCE_IDENTIFY → SOURCE_ALIGN → SOURCE_PICK_LO
 - 两者前置检查完全一致：标定确认、Z 零点有效、K230 在线、
   底盘/升降 EN、执行器静止；不会循迹。
 - **不会自己找物料**：车必须已停在第 1 个物料前；三连抓按 `source_step_mm`
-  定步盲走到下一个物料后，若视野内仍无物料，会自动做 10mm 小步搜索再对位。
+  定步盲走到下一个物料后，若视野内仍无物料，会自动做四向十字微扫再对位。
 - 盲走方向：`source_step_mm > 0` = 底盘前进（`Vy > 0`，即摄像头画面左侧方向），
   负数后退；每段 `BLIND_MOVE` 走完（`chassis_translation_done`）先停车再进下一轮
   `SOURCE_PREP`。
@@ -213,7 +216,13 @@ ARM_STOW → SOURCE_PREP → SOURCE_IDENTIFY → SOURCE_ALIGN → SOURCE_PICK_LO
 #define VISION_NEAR_PX 50
 #define VISION_NEAR_MAX_SPS 600.0f
 #define VISION_FAR_MAX_SPS 700.0f
-#define VISION_SEARCH_DIR_SIGN 1.0f   /* 搜索朝画面“上方”；反了改 -1 */
+
+/* 盲走后四向微扫（update_identify）：横向 25mm、纵向 30mm、300 微步/秒 */
+#define COMPETITION_SEARCH_STEP_X_MM 25.0f
+#define COMPETITION_SEARCH_STEP_Y_MM 30.0f
+#define COMPETITION_SEARCH_SPEED_SPS 300.0f
+#define COMPETITION_SEARCH_TRIGGER_MS 300
+#define COMPETITION_SEARCH_SETTLE_MS 300
 
 vy = VISION_SIGN_VY * vision_x_sign * error_x * VISION_MM_PER_PX * kp / 1000;
 vx = VISION_SIGN_VX * vision_y_sign * error_y * VISION_MM_PER_PX * kp / 1000;
@@ -269,8 +278,10 @@ vx = VISION_SIGN_VX * vision_y_sign * error_y * VISION_MM_PER_PX * kp / 1000;
 - 稳定/速度：`base_settle_ms=700`、`gripper_settle_ms=300`、`lift_speed_sps=6400`。
 - 视觉：`material_target=320/240`、`vision_tolerance_px`（准星半宽）、
   `align_speed_sps=700`；`align_nudge_mm/max_align_iterations` 保留但速度对位已不用。
-- 识别搜索：步长 10mm、速度 300 微步/秒、每步后停 300ms / 再等 800ms 识别，
-  累计上限 200mm；方向与 `vision_y_sign`/`VISION_SIGN_VX` 联动（默认朝画面“上方”）。
+- 识别搜索（仅 `BLIND_MOVE` 到达的物料站）：进入识别 300ms 后仍无 `detected` 时，
+  依次执行 左 25 → 回 → 右 25 → 回 → 前 30 → 回 → 后 30 → 回 mm，
+  速度 300 微步/秒，每步停 300ms 再识别；中途 `detected` 立即刹车转对位；
+  8 步走完仍无 → `ABORTED`（VISION_TIMEOUT）。首次原地抓取不搜索，只等原 12s 超时。
 - 盲走：`source_enter_mm=150`、`source_step_mm=150`；`source_exit/target_*` 当前不用。
   - `source_step_mm` 同时用于三连抓的“抓完 1 个 → 下一个”间距；
     网页“补充 · 底盘距离”可直接改，点“保存全部标定”写入 NVS `tuning/comp`。
