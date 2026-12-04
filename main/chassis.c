@@ -399,6 +399,14 @@ void chassis_set_station_config(const station_detector_config_t *config)
     }
     portENTER_CRITICAL(&s_station_mux);
     s_line_station.config = *config;
+    /* 纯循迹停车只认“横贯整排探头”的横线：要求 8 路全黑且连续 3 帧，
+       避免正常循迹/弯道被较低的黑探头门限误判成横线而突然停车。 */
+    if (s_line_station.config.min_black < LINE_SENSOR_COUNT) {
+        s_line_station.config.min_black = LINE_SENSOR_COUNT;
+    }
+    if (s_line_station.config.confirm_frames < 3) {
+        s_line_station.config.confirm_frames = 3;
+    }
     station_detector_reset(&s_line_station, esp_timer_get_time() / 1000);
     portEXIT_CRITICAL(&s_station_mux);
 }

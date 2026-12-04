@@ -2,7 +2,7 @@
 
 > 更新：2026-12-04
 > 分支：`main`；远端：`origin` = `ssh.github.com:PeterGriffin945/gzhu_xiaogongxun.git`
-> 最近代码提交：本次提交（纯循迹模式检测到横线自动停车）
+> 最近代码提交：本次提交（纯循迹横线停车改为 8 路全黑 + 3 帧，避免误停）
 > 工作区：HANDOFF 本次更新后应无功能改动；`?? .security/`、`?? main/photo.jpg` 不要提交。
 
 ---
@@ -10,8 +10,9 @@
 ## 1. 当前状态（能做什么）
 
 - 麦轮底盘：手动遥控、8 路模拟量 PID 循迹、定步盲走、里程计。
-  - **纯循迹模式检测到横线会自动停车**并切回 MANUAL（与比赛流程共用
-    “横线最少黑探头/确认帧数/重装帧数”等高级参数）；继续循迹需重新切到循迹模式。
+  - **纯循迹模式检测到横线会自动停车**并切回 MANUAL；为避免弯道/普通线误停，
+    纯循迹的判定固定要求 **8 路全黑且连续 3 帧**（比赛流程仍用配置的门限）。
+    继续循迹需重新切到循迹模式。
 - 5 轴步进（1/16）：M1~M4 底盘 + M5 升降；`z_min/z_max` 软限位。
 - CH0 底座 180° 位置舵机，慢速缓动（1°/30ms）。
 - CH8 夹爪 180° 位置舵机，快速响应；有闭爪零位下限。
@@ -95,7 +96,7 @@ idf.py build
 idf.py -p COMx flash monitor
 ```
 
-最近构建：`helloworld.bin = 0xFCA40`，0 warning / 0 error，app 分区剩余 33%。
+最近构建：`helloworld.bin = 0xFCA60`，0 warning / 0 error，app 分区剩余 33%。
 
 > 本机 Git Bash 调用 PowerShell 时需 `Remove-Item Env:MSYSTEM`，否则 idf.py 会打印 MSys 警告。
 
