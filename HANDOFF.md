@@ -1,171 +1,76 @@
 # HANDOFF — 工创赛麦轮小车（ESP32-S3 + K230D）
 
-> 生成时间：2026-12-03
-> 当前分支：`main`
-> 最近已推送提交：`6a22ac6`（夹爪开合按钮 + 物料盘柔启动/调速）
-> **注意：工作区有一大批未提交改动（固定物料盘大改），见下方“未提交改动”。**
+> 更新：2026-12-04
+> 分支：`main`；远端：`origin` = `ssh.github.com:PeterGriffin945/gzhu_xiaogongxun.git`
+> 最近代码提交：`f18cd76`（90° 视觉映射 / K230 翻转 / 900-600 限速）
+> 工作区：HANDOFF 本次更新后应无功能改动；`?? .security/`、`?? main/photo.jpg` 不要提交。
 
 ---
 
-## 1. 当前系统能做什么
+## 1. 当前状态（能做什么）
 
 - 麦轮底盘：手动遥控、8 路模拟量 PID 循迹、定步盲走、里程计。
-- 5 轴步进（1/16 细分）：M1~M4 底盘 + M5 升降；升降有 `z_min/z_max` 软限位。
-- CH0 底座：MG996R 180° 位置舵机，绝对角度 0~180°；**慢速缓动**。
-- CH8 夹爪：MG996R 180° 位置舵机，绝对角度 0~180°；**保持快速响应**。
-- CH4 物料盘：**已取消**。物料盘固定在车架，不再旋转。
-- 固定物料盘 3 个槽位由底座角度定位：默认 **96° / 140° / 180°**。
-- K230：MATERIAL / RING 识别与控制台文本对位提示；MODE_TRAY 保留但已不使用。
-- 自动流程：三取三放、横线盲走、颜色台账选槽、调试/比赛双模式。
-- Web：状态监视、舵机目标+确认、Z 限位标定/复位、夹爪零位/示教/复位、固定盘槽位角度。
+- 5 轴步进（1/16）：M1~M4 底盘 + M5 升降；`z_min/z_max` 软限位。
+- CH0 底座 180° 位置舵机，慢速缓动（1°/30ms）。
+- CH8 夹爪 180° 位置舵机，快速响应；有闭爪零位下限。
+- CH4 物料盘已取消；物料盘固定，3 槽由 `tray_angles[3]` 定位。
+- 自动流程当前只做 **“赛道取料 → 装盘”**（3 个物料），抓满即 `FINISHED`；
+  靶环 `TARGET_*` 与 `UNLOAD_AND_PLACE` 保留但不会进入。
+- 网页：
+  - “取料装盘”：启动/中止、一键应用标定、**一键抓取（单个物料）**、
+    人工调试折叠区、视觉提示、执行顺序流程图。
+  - “标定流程”：1~14 步竖向流程；每步可“确认执行/确定保存”；
+    Z 用 ▲/▼ 点动，舵机填目标角度；回车=执行。
+  - “参数汇总”：所有已保存标定 + 当前位姿 + 位姿记录，可一键复制。
+  - “手动调试 / 位姿记录”：CH0/CH8/Z 汇总、一键回零、记录/回放位姿。
+  - 运动控制、机械臂舵机、循迹/PID 保留。
+- K230：
+  - 阈值/ROI/过滤参数**锁定在 `k230/servo_align.py` 顶部**，ESP 不再下发。
+  - 网页只控制 **左右翻转 / 上下翻转**，K230 回传实际状态，屏幕和网页都有反馈。
+  - 准星 X/Y/区域仍可由网页下发（`TARGET`），用于视觉对位。
+- 视觉对位按摄像头 **旋转 90° 安装** 映射：
+  - 图像 X → 底盘前后 `Vy`；图像 Y → 底盘左右 `Vx`。
+  - `dx<0`（画面左）→ 前进；`dy<0`（画面上）→ 右移。
+  - 远距 900 微步/秒硬限；接近准星（<50px）增益减半、限速 600 微步/秒。
 
 ---
 
-## 2. 硬件与关键参数
+## 2. 硬件与接口
 
 | 项目 | 值 |
 |---|---|
 | 主控 | ESP32-S3，ESP-IDF v6.1（兼容 5.2+），FreeRTOS 1000Hz |
 | 底盘 | O 型麦轮；轮径 80mm、轴距 167mm、轮距 220mm |
-| 步进 | DRV8825，1/16 细分；M1 GPIO3/46，M2 17/18，M3 12/11，M4 14/13，M5 15/16 |
+| 步进 | DRV8825，1/16；M1 GPIO3/46，M2 17/18，M3 12/11，M4 14/13，M5 15/16 |
 | EN | 底盘 GPIO42，升降 GPIO41；**低电平使能** |
 | I2C | SDA GPIO8 / SCL GPIO9，400kHz；TCA9548A @0x70，RESET GPIO40 |
 | TCA 通道 | CH0 ADS1115@0x48（探头5~8），CH1 ADS1115@0x49（探头1~4），CH2 LU9685 |
-| LU9685 | @0x40，探测失败试 0x00；CH0 底座，CH8 夹爪；CH4 已不用 |
+| LU9685 | @0x40，探测失败试 0x00；CH0 底座，CH8 夹爪；CH4 不用 |
 | K230 | PORT1 = UART1，GPIO40(TX)/GPIO41(RX)，115200 8N1，共地 |
-| K230 视觉 | VGA 640×480，RGB565，ST7701 640×480；物料/靶环 ROI |
-| 协议 | `A5 5A | ver 0x01 | type | seq | len | payload | CRC8`（CRC 不含同步字） |
+| K230 屏幕 | ST7701 640×480；摄像头 VGA 640×480 RGB565 |
 
-### 舵机 PWM
-LU9685 单字节角度 `[ch, 0~180]`，芯片内部 50Hz（20ms 帧）：
+### 协议（CRC 不含同步字）
 
-- 0°=0.5ms，45°=1.0ms，90°=1.5ms，135°=2.0ms，180°=2.5ms。
+`A5 5A | ver 0x01 | type | seq | len | payload | CRC8`
 
-不要尝试从 ESP32 直接发 PWM，写角度即可。
+| type | 方向 | payload |
+|---|---|---|
+| `0x01` COMMAND | ESP→K230 | 1 字节模式：0 IDLE / 1 MATERIAL / 2 RING / 3 TRAY |
+| `0x02` HEARTBEAT | 双向 | 空，500ms |
+| `0x03` ACK | K230→ESP | `seq, mode` |
+| `0x04` TARGET | ESP→K230 | 6 字节：x/y/region 各 uint16 LE（准星位置/半宽） |
+| `0x05` CONFIG | ESP→K230 | 旧阈值配置帧；K230 已忽略 |
+| `0x06` FLIP | ESP→K230 | 1 字节：bit0 左右翻转，bit1 上下翻转 |
+| `0x07` FLIP_STATE | K230→ESP | 1 字节：当前翻转状态 |
+| `0x10` DETECTION | K230→ESP | 11 字节；flags bit0 detected / bit1 stable / bit2 inside |
 
-### 当前关键参数
-- `tray_angles[3] = {96, 140, 180}`（底座角度，固定物料盘三槽）。
-- `z_min = -160000` 微步（默认，允许上电后向下点动）。
-- `z_max = 160000` 微步。
-- `z_ground_pick = 96000`、`z_tray = 40000`、`z_ground_place = 96000`（默认，需实测）。
-- `gripper_open = 120°`、`gripper_closed = 60°`、`gripper_min_deg = 0°`。
-- 底座缓动：`SERVO_SLOW_STEP_DEG=1`，`SERVO_SLOW_STEP_MS=30`（约 33°/s）。
-- 夹爪不走缓动：`s_slow_enabled[CH8]=false`。
-- 配置版本：`COMP_SETTINGS_VERSION = 14`；升级后旧 NVS 标定自动作废。
-
----
-
-## 3. 已修改文件（未提交批次）
-
-```text
-README.md
-docs/ARCHITECTURE.md
-docs/DRIVER_API.md
-main/app_config.h
-main/lu9685.c
-main/lu9685.h
-main/manipulator.c
-main/manipulator.h
-main/competition.c
-main/competition.h
-main/settings.c
-main/web_page.h
-main/web_server.c
-k230/servo_align.py
-```
-
-**不要提交：**
-- `k230/from_Gemini.py`（本地参考脚本，按用户要求忽略）
-- `.security/`
-- `main/photo.jpg`
+ESP 心跳每 500ms 重发 TARGET 和 FLIP；K230 复位后自动恢复。
 
 ---
 
-## 4. 本轮核心改动
+## 3. 构建 / 烧录
 
-### 4.1 取消 CH4 物料盘转盘
-- Web 删除 CH4 舵机卡片、槽位按钮、慢转、点动面板、K230 视觉对中模块。
-- 删除自动流程的 `SOURCE_INDEX` 转盘分度。
-- 固定物料盘：第 n 个物料放到 `manipulator.tray_angles[n]`。
-- 靶环站按颜色台账找到槽位后，底座转到对应 `tray_angles[slot]` 取料。
-- `tray_controller` 仅保留颜色台账（`mark_loaded/mark_empty/find_color`），不再驱动 CH4。
-- 比赛启动时自动 `tray_controller_set_zero()` 清空台账并置零有效。
-
-### 4.2 底座慢速缓动
-- `lu9685_move_deg()` 对 CH0 不再立即写目标，改为后台任务逐度缓动。
-- 新增 `lu9685_pos_move_active(ch)`；`manipulator` 等待缓动完成后再加 `base_settle_ms`。
-- CH8 夹爪 `s_slow_enabled=false`，恢复原来的快速写入。
-- 急停 `lu9685_pulse_stop_all()` / `lu9685_hold_all()` 会立即停止缓动。
-
-### 4.3 Web 舵机控制
-- 滑块/±1/滚轮/中位**只改目标**，不再直接下发。
-- 新增 CH0/CH8 的“确认运动”按钮，确认后才调用 `/api/servo`。
-- `srvPending` 防止 50ms 状态轮询把未确认的目标覆盖。
-- 固定物料盘 3 个输入框 `tray0/tray1/tray2` + 三个快捷按钮“转到槽0/1/2” + 保存按钮。
-- 快捷按钮直接使用输入框当前值，让底座慢速转到该槽位。
-
-### 4.4 Z 轴
-- 上电软限位为 `[z_min, z_max]`，不再固定 `[0, z_max]`。
-- `z_set_min` / `z_set_max`：记录当前位置为限位；**限位优先级最高**，动作 Z 超出会被自动夹紧。
-- `z_reset`：恢复默认 Z 限位与动作高度。
-- 设 Z 零点时同步平移 `z_min/z_max`。
-- 动作 Z 必须 ≤ `z_max`，否则批量保存会被拒绝或夹紧。
-
-### 4.5 夹爪
-- `gripper_zero`：记录闭爪零位下限 `gzmin`。
-- `teach gopen/gclose`：记录当前角度到 Flash。
-- `gripper_open/close`：转到示教角度。
-- `gripper_reset`：恢复 120/60/0 并转到 120° 张开角。
-- 夹爪快速响应，不缓动。
-
----
-
-## 5. 自动流程（固定盘）
-
-```text
-SOURCE_TRAVEL → BRAKE → IDENTIFY → ALIGN → SOURCE_PICK_LOAD
-  PICK_AND_LOAD 脚本：
-    GRIPPER_OPEN → BASE_PICK → Z_GROUND_PICK → GRIPPER_CLOSED
-    → Z_TRANSPORT → BASE_TRAY(tray_angles[picked]) → Z_TRAY
-    → GRIPPER_OPEN → Z_TRANSPORT → BASE_STOW
-  picked++：
-    <3 → 盲走 source_step_mm 到下一物料
-    =3 → 盲走 source_exit_mm 回黑线 → TARGET_TRAVEL
-
-TARGET_TRAVEL → BRAKE → IDENTIFY → ALIGN → TARGET_SELECT
-  find_color(slot) → BASE_TRAY(tray_angles[slot]) 取料
-  → TARGET_PLACE（UNLOAD_AND_PLACE）
-```
-
-注意：已不再进入 `SOURCE_INDEX`；状态枚举/名称里仍保留，但无转换。
-
----
-
-## 6. 遇到的坑 / 重要经验
-
-1. **LU9685 不是 PCA9685**：单字节角度命令，芯片内部生成 0.5~2.5ms PWM。
-2. **位置舵机不能靠写一次高速目标**：会带动车体猛晃。CH0 用 1°/30ms 缓动，CH8 保持快。
-3. **缓动是非阻塞的**：`lu9685_move_deg()` 立即返回；必须用 `lu9685_pos_move_active()` 等待，
-   否则机械臂会在舵机没到位时进入下一步。
-4. **Web 轮询会覆盖滑块**：已确认目标前用 `srvPending` 阻止状态回写。
-5. **Z 最高点曾被动作 Z 拒绝**：旧逻辑要求动作 Z ≤ `z_max`，导致“设最高点没效果”。
-   现在限位优先，动作 Z 自动夹紧并有明确反馈。
-6. **配置版本一升，旧标定全丢**：v14 之后必须重新标定。
-7. **K230 的 MODE_TRAY / 黑胶带方案已放弃**：目标点曾改为 320/160、ROI 上方 1/3，
-   但最终改成固定物料盘；相关 ESP 逻辑已删除，K230 脚本里仍保留未使用的 TRAY 模式。
-8. **K230 阈值是用户现场改过的**（`TRAY_THRESHOLDS`），不要随意覆盖。
-9. **构建环境**：Git Bash 直接跑 `idf.py` 会因 MSYSTEM 报 “MSys/Mingw no longer supported”。
-   可用 PowerShell profile，或 venv Python + `runpy` 并先 `os.environ.pop('MSYSTEM')`。
-10. **GitHub**：remote 为 `ssh.github.com:PeterGriffin945/gzhu_xiaogongxun.git`；
-    不要把 `from_Gemini.py`、`.security/`、`main/photo.jpg` 加进去。
-
----
-
-## 7. 构建 / 烧录
-
-最近一次构建：`helloworld.bin = 0xEEF90`，0 warning / 0 error，app 分区剩余 36%。
-
-PowerShell 方式：
+Git Bash 直接跑 `idf.py` 会报 MSys/Mingw；用 PowerShell 加载 profile：
 
 ```powershell
 . 'C:\Espressif\tools\Microsoft.v6.1.PowerShell_profile.ps1'
@@ -174,31 +79,200 @@ idf.py build
 idf.py -p COMx flash monitor
 ```
 
-K230 需要把 `k230/servo_align.py` 重新拷贝到板子运行。
+最近构建：`helloworld.bin = 0xF7CB0`，0 warning / 0 error，app 分区剩余 34%。
+
+> 本机 Git Bash 调用 PowerShell 时需 `Remove-Item Env:MSYSTEM`，否则 idf.py 会打印 MSys 警告。
+
+K230：把 `k230/servo_align.py` 重新拷到板子运行；阈值/ROI 改动只改该文件顶部。
+ESP 网页改动后 Ctrl+F5 强刷。
 
 ---
 
-## 8. 下一步待办
+## 4. 关键标定顺序（网页 1~14 步）
 
-1. **烧录 + 重新标定**：
-   - Z 零点 → 最低点/最高点 → 运输角；
-   - 固定物料盘 `tray0/1/2` 验证 96/140/180 是否对准；
-   - `z_tray` 高度校准（松爪物料刚好落盘）；
-   - `gopen/gclose/gzmin` 重新示教。
-2. **实车验证三取三放**：
-   - 第 1/2/3 个物料是否分别进入槽 0/1/2；
-   - 靶环站颜色台账选槽是否正确；
-   - 底座慢速缓动是否还会晃、节拍是否可接受。
-3. **K230**：
-   - 重新上传 `servo_align.py`；
-   - 校验 MATERIAL / RING 阈值、ROI、`mcx/mcy/rcx/rcy`；
-   - MODE_TRAY 已无用，可后续清理。
-4. **提交当前未提交改动**，建议 commit message：
-   `feat(tray): 取消 CH4 转盘，固定物料盘 3 槽角度 + 底座慢速缓动`
-5. **文档收尾**：
-   - `docs/DRIVER_API.md` 仍有部分旧 CH4/tray vision 描述；
-   - `README.md` 已更新主要章节，建议通读一遍。
-6. 可选：
-   - 清理 `tray_vision_*` / `tray_speed_angle` 等已废弃配置字段；
-   - 把底座缓动速度做成可调参数；
-   - 增加一键“恢复全部标定”功能。
+单位：Z 是 **1/16 微步**（16 微步 = 1 整步）；舵机是绝对角度 0~180°。
+“确认执行”后才运动；“确定保存”才写入 Flash（并自动记录位姿）。
+
+1. 上电/底座 90°/升到最高点（工位上）：
+   - Z 行 ▲ 上升 → 确定保存；
+   - 点“把当前设为工位上/零点”；
+   - 点“设为最高点”（最高点可以是 0）。
+2. 底座转到 **0°（赛道取料位）** → 确定保存。
+3. 下降到工位下（刚好夹料）→ 确定保存；点“设为工位下/最低点”。
+4. 夹爪张开 → 确定保存。
+5. 夹爪夹紧 → 确定保存；可设闭爪零位。
+6. 升回工位上（纯点动，不保存）。
+7. 转到物料盘 1 号 → 确定保存。
+8. 下降到工位中（盘面）→ 确定保存。
+9. 松开夹爪 + 升回工位上（纯移动）。
+10. 物料盘 2 号 → 确定保存。
+11. 升回工位上（纯移动）。
+12. 物料盘 3 号 → 确定保存。
+13. 升回工位上（纯移动）。
+14. 转回收臂位 90° → 确定保存。
+
+补充项：底盘横线距离、视觉基准/容差、K230 翻转、高级参数。
+最后点“💾 保存全部标定”确认（等价 `/api/competition/config?confirm=1`）。
+
+### 重要限制
+
+- **工位下/工位中必须低于工位上**（`zpick < ztrans` 且 `ztray < ztrans`）。
+  否则启动/一键抓取会被拒绝，并提示重新标定。
+- 物料盘三个角度必须不同，且不能等于赛道取料位 0°。
+- 当前实际标定值以网页“参数汇总”为准；不要直接看代码默认值。
+
+---
+
+## 5. 自动流程（取料装盘）
+
+```
+MANUAL
+→ ARM_STOW：夹爪张开 → Z 运输位 → 底座 base_stow(90°)
+→ SOURCE_TRAVEL：循迹 → 横线 → SOURCE_BRAKE
+→ BLIND_MOVE(source_enter_mm)
+→ SOURCE_PREP：先把 Z 升到运输位，停稳后底座转 base_pick(0°)，再等 base_settle_ms
+→ SOURCE_IDENTIFY：K230 MATERIAL，等稳定颜色/置信度
+→ SOURCE_ALIGN：按 vx/vy 速度平移，进入准星/容差后停车
+→ SOURCE_PICK_LOAD：
+    底座 0° → 下降到 z_ground_pick → 夹爪张开 → 夹紧
+    → 升 z_transport → 底座 tray_angles[picked] → 降 z_tray
+    → 夹爪张开 → 升 z_transport → 底座 90°
+→ picked<3：BLIND_MOVE(source_step_mm) → SOURCE_PREP → …（共 3 个）
+→ picked=3：FINISHED
+```
+
+一键抓取（`cmd=pick_once`）：
+
+```
+ARM_STOW → SOURCE_PREP → SOURCE_IDENTIFY → SOURCE_ALIGN
+→ SOURCE_PICK_LOAD → FINISHED
+```
+
+- 需要：标定确认、Z 零点有效、K230 在线、底盘/升降 EN、执行器静止。
+- **不会自己找物料**：车必须已停在物料前、物料在相机视野内；它只做视觉平移对位。
+- 网页按钮会先检查 EN/标定/Z/K230，并提示原因。
+
+调试模式：循迹到横线停车（`DEBUG_PAUSE`），人工遥控/执行/跳过；
+`/api/competition/cmd?cmd=execute` 执行本站脚本。
+
+---
+
+## 6. 视觉对位（重点）
+
+摄像头在车体上 **旋转 90°**：
+
+- 图像 X 偏差 `dx = cx - target_x` → 底盘前后：
+  - `dx<0`（画面左，物料在车前）→ `Vy>0` 前进；
+  - `dx>0` → `Vy<0` 后退。
+- 图像 Y 偏差 `dy = cy - target_y` → 底盘左右：
+  - `dy<0`（画面上，物料在车右）→ `Vx>0` 右移；
+  - `dy>0` → `Vx<0` 左移。
+
+实现：`main/competition.c` 的 `update_alignment()`：
+
+```c
+#define VISION_SIGN_VY (-1.0f)
+#define VISION_SIGN_VX (-1.0f)
+#define VISION_NEAR_PX 50
+#define VISION_NEAR_MAX_SPS 600.0f
+#define VISION_FAR_MAX_SPS 900.0f
+
+vy = VISION_SIGN_VY * vision_x_sign * error_x * VISION_MM_PER_PX * kp / 1000;
+vx = VISION_SIGN_VX * vision_y_sign * error_y * VISION_MM_PER_PX * kp / 1000;
+```
+
+- 远距：`kp=2.0`，最大 900 微步/秒（`align_speed_sps` 硬限）。
+- 近距：`|dx|<50` 或 `|dy|<50` 时 `kp=1.0`，最大 600 微步/秒。
+- 视觉丢失 >250ms 立即停车；状态超时 24s 中止。
+- 如果实车方向反了：改 `VISION_SIGN_VY/VX`，或网页 `xsign/ysign` 填 -1。
+
+---
+
+## 7. K230 视觉端
+
+`k230/servo_align.py` 顶部“现场参数”区是唯一阈值来源，ESP **不再下发 CONFIG**。
+当前文件（用户现场调过）：
+
+- THRESHOLDS：
+  - 红/黄：`(50, 73, -55, 14, 18, 127)`（按红色码上报）
+  - 绿：`(30, 80, -60, -15, 5, 50)`
+  - 蓝：`(20, 70, -10, 30, -60, -10)`
+- `MATERIAL_ROI = (40, 40, 560, 380)`；`RING_ROI = (40, 30, 560, 400)`
+- 最小像素/面积：物料/靶环均 1000
+- 形状过滤：物料 fill 0.35 / aspect 1.75 / round 0.30；
+  靶环 fill 0.30 / aspect 1.75 / round 0.30
+- `STRICT_ROI=True`，无全图回退
+- `PICK_BY_DISTANCE=False`（最大面积优先）
+
+翻转：
+
+- 网页“⇋ 左右翻转 / ⇅ 上下翻转” → `/api/k230?hm=..&vm=..`
+- ESP 存独立 NVS（`k2flip`），发 `0x06 FLIP`；
+- K230 优先 `sensor.set_hmirror()`/`set_vmirror()`，失败退回 `img.replace()`；
+- K230 回 `0x07 FLIP_STATE`，状态进入 `/api/competition` 的 `flip` 字段；
+- 屏幕底部 `FLIP H:x V:x`，图像本身也会翻转。
+
+准星：
+
+- 网页视觉区可调准星 X/Y/区域；`0x04 TARGET` 下发给 K230；
+- “进入准星调节模式”后：A/D 左右、W/S 上下、Q/E 大小、Esc 退出；
+- K230 屏幕显示 `X/Y/R` 和准星方框。
+
+---
+
+## 8. 关键参数 / 单位（代码默认值）
+
+- `COMP_SETTINGS_VERSION = 14`（机械臂/舵机标定 NVS）。
+- Z：`z_transport=0`、`z_ground_pick=96000`、`z_tray=40000`、
+  `z_ground_place=96000`、`z_min=-160000`、`z_max=160000`。
+  - 实际以网页“参数汇总”为准；**zpick/ztray 必须为负且低于 ztrans**。
+- 底座：`base_stow=90`、`base_pick=0`、`base_place=0`（保留）；`tray_angles={96,140,180}`。
+- 夹爪：`gripper_open=120`、`gripper_closed=60`、`gripper_min_deg=0`。
+- 稳定/速度：`base_settle_ms=700`、`gripper_settle_ms=300`、`lift_speed_sps=6400`。
+- 视觉：`material_target=320/240`、`vision_tolerance_px`（准星半宽）、
+  `align_speed_sps=900`；`align_nudge_mm/max_align_iterations` 保留但速度对位已不用。
+- 盲走：`source_enter_mm=150`、`source_step_mm=150`；`source_exit/target_*` 当前不用。
+
+---
+
+## 9. 持久化
+
+| NVS key | 内容 |
+|---|---|
+| `tuning/blob` | PID/阈值/速度/加速度/舵机中位，v2 |
+| `tuning/comp` | 机械臂+舵机+视觉基准标定，v14 |
+| `tuning/k2flip` | K230 左右/上下翻转，v1 |
+| `tuning/k230vis` | 旧版 K230 阈值 blob；**已不再加载/下发**，可忽略 |
+
+- 网页“确定保存”立即写 `comp`；参数汇总/位姿记录在浏览器 localStorage。
+- 位姿记录 localStorage key：`armPoseLogV1`；换浏览器/清缓存会丢。
+- 急停会使 Z 零点失效；重新启动前要重新“设工位上/零点”。
+
+---
+
+## 10. 已知问题 / 下一步
+
+1. **重新标定工位下/工位中**：之前参数里 `zpick=0`、`ztray=0`，
+   机械臂不会下降；最新固件会拒绝启动并提示。
+2. 实车验证 90° 映射：
+   - 物料在准星左 → 车应前进；在准星上 → 车应右移；
+   - 若相反，改 `VISION_SIGN_VY/VX` 或网页 `xsign/ysign`。
+3. 调 600/900 限速与 `VISION_NEAR_PX`，看是否还有麦轮惯性过冲。
+4. 重新上传 `k230/servo_align.py`；否则翻转和 STATUS 反馈不生效。
+5. 一键抓取只对位不搜索；完整 3 个流程用“启动取料装盘”。
+6. `TARGET_*` 与 `UNLOAD_AND_PLACE` 保留但当前流程不用；
+   `align_nudge_mm/max_align_iterations`、`k230vis` 可后续清理。
+7. 构建/烧录见第 3 节。
+
+---
+
+## 11. Git / 不要提交
+
+- 分支：`main`；远端 `origin`（SSH）。
+- 最近代码提交：`f18cd76`；HANDOFF 本次更新随后提交。
+- **不要提交**：
+  - `.security/`
+  - `main/photo.jpg`
+  - `k230/from_Gemini.py` 的本地参考改动（历史上已跟踪，勿作为功能提交）
+
+网页/固件改动完成后：`git add -u`、commit、`git push origin main`。
