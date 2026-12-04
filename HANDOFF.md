@@ -2,7 +2,7 @@
 
 > 更新：2026-12-04
 > 分支：`main`；远端：`origin` = `ssh.github.com:PeterGriffin945/gzhu_xiaogongxun.git`
-> 最近代码提交：本次提交（一键摆放物料：人工定位 + 托盘顺序取料）
+> 最近代码提交：本次提交（盲走距离改为向右 mm + 前进微步两项）
 > 工作区：HANDOFF 本次更新后应无功能改动；`?? .security/`、`?? main/photo.jpg` 不要提交。
 
 ---
@@ -93,7 +93,7 @@ idf.py build
 idf.py -p COMx flash monitor
 ```
 
-最近构建：`helloworld.bin = 0xFC390`，0 warning / 0 error，app 分区剩余 33%。
+最近构建：`helloworld.bin = 0xFCB20`，0 warning / 0 error，app 分区剩余 33%。
 
 > 本机 Git Bash 调用 PowerShell 时需 `Remove-Item Env:MSYSTEM`，否则 idf.py 会打印 MSys 警告。
 
@@ -128,6 +128,16 @@ ESP 网页改动后 Ctrl+F5 强刷。
 补充项：底盘横线距离、视觉基准/容差、K230 翻转、高级参数。
 最后点“💾 保存全部标定”确认（等价 `/api/competition/config?confirm=1`）。
 
+### 巡线 → 第 1 个物料盲走（`sside` / `sfwd`）
+
+网页“补充 · 盲走距离”现在只有两个输入：
+
+- **从巡线向右走多少 mm** → `source_side_mm`（正 = `Vx>0` 右移）
+- **向右走完后再往前走多少步** → `source_forward_steps`（微步，1/16 整步）
+
+填好点“保存盲走参数到 Flash”即可。两项都填 0 时会回退使用旧的
+`source_enter_mm`（纯前进距离）。
+
 ### 抓取间距 `source_step_mm` 标定（两件抓盲走距离）
 
 在“补充 · 底盘距离”里：
@@ -155,7 +165,8 @@ ESP 网页改动后 Ctrl+F5 强刷。
 MANUAL
 → ARM_STOW：夹爪张开 → Z 运输位 → 底座 base_stow(90°)
 → SOURCE_TRAVEL：循迹 → 横线 → SOURCE_BRAKE
-→ BLIND_MOVE(source_enter_mm)
+→ BLIND_MOVE：先向右 source_side_mm，再前进 source_forward_steps 微步
+  （两项都为 0 时回退旧的 source_enter_mm 前进距离）
 → SOURCE_PREP：先把 Z 升到运输位，停稳后底座转 base_pick(0°)，再等 base_settle_ms
 → SOURCE_IDENTIFY：K230 MATERIAL，等稳定颜色/置信度；
     若看不到物料：先把偶发 detected 当方向提示做 10mm 小步试探（提示 2s 有效），
@@ -310,7 +321,8 @@ vx = VISION_SIGN_VX * vision_y_sign * error_y * VISION_MM_PER_PX * kp / 1000;
 
 ## 8. 关键参数 / 单位（代码默认值）
 
-- `COMP_SETTINGS_VERSION = 14`（机械臂/舵机标定 NVS）。
+- `COMP_SETTINGS_VERSION = 15`（机械臂/舵机标定 NVS；v14 自动迁移，
+  新增 `source_side_mm/source_forward_steps` 置 0）。
 - Z：`z_transport=0`、`z_ground_pick=96000`、`z_tray=40000`、
   `z_ground_place=96000`、`z_min=-160000`、`z_max=160000`。
   - 实际以网页“参数汇总”为准；**zpick/ztray 应低于 ztrans**（通常为负）。
@@ -328,7 +340,8 @@ vx = VISION_SIGN_VX * vision_y_sign * error_y * VISION_MM_PER_PX * kp / 1000;
     每步停 300ms 再识别。
   - 出现稳定 `detected` → 立即刹车转 `SOURCE_ALIGN`；8 步走完仍无或总搜索超 30s
     → `ABORTED`（VISION_TIMEOUT）。首次原地抓取不搜索，只等原 12s 超时。
-- 盲走：`source_enter_mm=150`、`source_step_mm=150`；`source_exit/target_*` 当前不用。
+- 盲走：`source_side_mm=0`、`source_forward_steps=0`、`source_step_mm=150`；
+  `source_enter_mm` 仅作两项为 0 时的回退；`source_exit/target_*` 当前不用。
   - `source_step_mm` 同时用于两件抓的“抓完 1 个 → 下一个”间距；
     网页“补充 · 底盘距离”可直接改，点“保存全部标定”写入 NVS `tuning/comp`。
   - 正数 = 前进（`Vy > 0`），负数 = 后退。
@@ -340,7 +353,7 @@ vx = VISION_SIGN_VX * vision_y_sign * error_y * VISION_MM_PER_PX * kp / 1000;
 | NVS key | 内容 |
 |---|---|
 | `tuning/blob` | PID/阈值/速度/加速度/舵机中位，v2 |
-| `tuning/comp` | 机械臂+舵机+视觉基准标定，v14 |
+| `tuning/comp` | 机械臂+舵机+视觉基准标定，v15 |
 | `tuning/k2flip` | K230 左右/上下翻转，v1 |
 | `tuning/k230vis` | 旧版 K230 阈值 blob；**已不再加载/下发**，可忽略 |
 

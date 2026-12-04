@@ -516,6 +516,7 @@ static esp_err_t competition_status_handler(httpd_req_t *req)
         "\"tspeed\":%d,\"tms\":%" PRIu32 ",\"tsoft\":%" PRIu32 ","
         "\"tvspd\":%d,\"tvms60\":%" PRIu32 ",\"tvstepms\":%" PRIu32 ","
         "\"senter\":%" PRId32 ",\"sstep\":%" PRId32 ",\"sexit\":%" PRId32 ","
+        "\"sside\":%" PRId32 ",\"sfwd\":%" PRId32 ","
         "\"tenter\":%" PRId32 ",\"tstep\":%" PRId32 ","
         "\"tvis\":%d,\"tcx\":%d,\"tcy\":%d,\"ttol\":%d,\"tstepms\":%d,\"tmax\":%d,\"tdir\":%d,"
         "\"sblack\":%d,\"sconfirm\":%d,\"sclear\":%d,\"srearm\":%d,\"sinterval\":%" PRIu32 "}}",
@@ -554,6 +555,7 @@ static esp_err_t competition_status_handler(httpd_req_t *req)
         cfg.tray_speed_angle, cfg.tray_index_ms, cfg.tray_soft_ms,
         cfg.tray_vision_speed, cfg.tray_vision_ms60, cfg.tray_vision_step_ms,
         cfg.source_enter_mm, cfg.source_step_mm, cfg.source_exit_mm,
+        cfg.source_side_mm, cfg.source_forward_steps,
         cfg.target_enter_mm, cfg.target_step_mm,
         cfg.tray_vision_enable ? 1 : 0, cfg.tray_target_cx, cfg.tray_target_cy,
         cfg.tray_tolerance_px, cfg.tray_step_ms, cfg.tray_max_steps,
@@ -914,6 +916,8 @@ static esp_err_t competition_config_handler(httpd_req_t *req)
     READ_CFG_INT("tvstepms", cfg.tray_vision_step_ms);
     READ_CFG_INT("senter", cfg.source_enter_mm);
     READ_CFG_INT("sstep", cfg.source_step_mm);
+    READ_CFG_INT("sside", cfg.source_side_mm);
+    READ_CFG_INT("sfwd", cfg.source_forward_steps);
     READ_CFG_INT("sexit", cfg.source_exit_mm);
     READ_CFG_INT("tenter", cfg.target_enter_mm);
     READ_CFG_INT("tstep", cfg.target_step_mm);

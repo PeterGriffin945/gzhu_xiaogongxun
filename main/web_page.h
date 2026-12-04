@@ -552,23 +552,18 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
     </div>
 
     <div class="cgroup">
-      <div class="ctitle"><span>补充 · 底盘距离</span></div>
+      <div class="ctitle"><span>补充 · 盲走距离（巡线 → 第 1 个物料）</span></div>
       <div class="grid2">
-        <label class="field">横线 → 1 号物料 mm<input type="number" data-cfg="senter"></label>
-        <label class="field">抓完后盲走间距 mm（1→2、2→3；正=前进）<input type="number" data-cfg="sstep"></label>
+        <label class="field">从巡线向右走多少 mm<input type="number" data-cfg="sside"></label>
+        <label class="field">向右走完后再往前走多少步（微步）<input type="number" data-cfg="sfwd"></label>
       </div>
       <div class="btnrow" style="margin-top:6px">
-        <button id="stepOdomZero" class="ghost">① 在 1 号物料处里程清零</button>
-        <button id="stepRecord" class="primary">② 到 2 号物料后记录里程 Y 为间距</button>
-      </div>
-      <div class="statusline" id="stepCalibInfo" style="color:var(--dim);margin-top:2px">
-        当前里程 Y：-- mm
+        <button id="distSave" class="primary" style="flex:1 1 100%">💾 保存盲走参数到 Flash</button>
       </div>
       <div class="hint" style="margin-top:2px">
-        <b>source_step_mm</b>：两件抓每抓完 1 个后定步盲走的距离。
-        标定方法：车停在 1 号物料处点①清零 → 手动遥控到 2 号物料处对好 →
-        点②把里程 Y 记为间距并写入 NVS（tuning/comp）。
-        正数 = 前进（Vy&gt;0，画面左侧方向），负数 = 后退；也可直接在输入框手改后“保存全部标定”。
+        以巡线停车点为起点：先向右（Vx&gt;0）走 <b>sside</b> mm，
+        再向前（Vy&gt;0）走 <b>sfwd</b> 微步（1/16 整步），然后进入 SOURCE_PREP。
+        两项都填 0 时回退使用旧的“横线→1 号物料”前进距离。
       </div>
     </div>
 
@@ -620,6 +615,18 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
         <label class="field">离站最多黑探头<input type="number" data-cfg="sclear"></label>
         <label class="field">正常线重装帧数<input type="number" data-cfg="srearm"></label>
         <label class="field">工位最小间隔 ms<input type="number" data-cfg="sinterval"></label>
+        <label class="field">物料间盲走间距 mm（两件抓；正=前进）<input type="number" data-cfg="sstep"></label>
+      </div>
+      <div class="btnrow" style="margin-top:6px">
+        <button id="stepOdomZero" class="ghost">① 在 1 号物料处里程清零</button>
+        <button id="stepRecord" class="primary">② 到 2 号物料后记录里程 Y 为间距</button>
+      </div>
+      <div class="statusline" id="stepCalibInfo" style="color:var(--dim);margin-top:2px">
+        当前里程 Y：-- mm
+      </div>
+      <div class="hint" style="margin-top:2px">
+        上面两项用于标定 <b>source_step_mm</b>（两件抓物料间距）：
+        1 号处①清零 → 手动到 2 号 → 点②记录里程 Y。也可直接手改输入框。
       </div>
       <div class="btnrow" style="margin-top:8px">
         <button id="zReset" class="stop" style="flex:1 1 100%">恢复默认 Z 标定（限位 + 动作高度）</button>
@@ -633,7 +640,8 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
       填负数再回车 = 下降）；舵机行填目标角度，点“确认执行”或按回车。<br>
       <b>确定保存</b>：到位后把当前角度/Z 位置写入这一项，立即写 Flash。<br>
       Z 值单位是微步（16 微步 = 1 整步）；工位上为 0 时，向下动作都是负数。
-      “补充 · 底盘距离 / 视觉定位”和高级参数需要点“保存全部标定”确认。
+      “补充 · 盲走距离 / 视觉定位”和高级参数需要点“保存全部标定”确认
+      （盲走距离也可点本区内的“保存盲走参数到 Flash”）。
     </div>
   </section>
 
@@ -1536,6 +1544,23 @@ $("stepRecord").onclick = async () => {
     calibSay(j.msg || "记录失败");
   }
 };
+/* 盲走距离：巡线后先向右 mm，再向前微步；单独保存到 Flash */
+$("distSave").onclick = async () => {
+  const ssideEl = document.querySelector('[data-cfg="sside"]');
+  const sfwdEl = document.querySelector('[data-cfg="sfwd"]');
+  if (!ssideEl || !sfwdEl) return;
+  const sside = ssideEl.value === "" ? "0" : ssideEl.value;
+  const sfwd = sfwdEl.value === "" ? "0" : sfwdEl.value;
+  const params = new URLSearchParams({ sside, sfwd, confirm: "1" });
+  const j = await api("/api/competition/config?" + params.toString());
+  calibSay(j.ok
+    ? `盲走参数已保存：向右 ${sside} mm，前进 ${sfwd} 微步`
+    : (j.msg || "保存失败"));
+  if (j.ok) {
+    S.cfgEditing = false;
+    await pollComp();
+  }
+};
 
 /* 回车：舵机行 = 确认执行；Z 行 = 正数上升、负数下降 */
 $("calibCard").addEventListener("keydown", ev => {
@@ -1764,8 +1789,10 @@ function renderParams(j) {
     `gripper_closed  = ${v("gclose")}   # 夹爪夹紧`,
     `gripper_min_deg = ${v("gzmin")}    # 闭爪零位`,
     "",
-    `source_enter_mm = ${v("senter")}   # 横线→1 号物料 mm`,
-    `source_step_mm  = ${v("sstep")}    # 抓完盲走间距 mm（1→2、2→3；正=前进）`,
+    `source_side_mm = ${v("sside")}   # 巡线后向右 mm`,
+    `source_forward_steps = ${v("sfwd")}  # 向右后前进微步（1/16 整步）`,
+    `source_step_mm  = ${v("sstep")}    # 物料间盲走间距 mm（正=前进）`,
+    `source_enter_mm = ${v("senter")}   # 旧值：两项为 0 时的回退前进 mm`,
     "",
     `material_target_cx = ${v("mcx")}  material_target_cy = ${v("mcy")}`,
     `vision_tolerance_px = ${v("tol")}  vision_min_confidence = ${v("minconf")}`,

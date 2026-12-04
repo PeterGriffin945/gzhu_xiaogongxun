@@ -72,8 +72,8 @@ typedef struct {
     uint8_t tray_vision_speed; /* 正转速度角，反转自动取 180-该值 */
     uint32_t tray_vision_ms60; /* 转 60° 的时间 ms */
     uint32_t tray_vision_step_ms; /* 单次视觉修正脉冲 ms */
-    /* 盲走距离 mm（正=前进，负=后退）：横线 → 第一个物料/靶环、物料之间的间距、
-       抓完 3 个后回到黑线的距离。必须按实车标定。 */
+    /* 盲走距离 mm（正=前进，负=后退）：物料之间的间距、抓完 3 个后回黑线等。
+       source_enter_mm 仅作为旧标定回退：新的进站盲走用下面的两项。 */
     int32_t source_enter_mm;
     int32_t source_step_mm;
     int32_t source_exit_mm;
@@ -89,6 +89,11 @@ typedef struct {
     uint8_t tray_max_steps;
     int8_t tray_dir_sign;
     station_detector_config_t station;
+    /* 巡线停车点到第一个物料的进站盲走：
+       先向右（Vx>0）走 source_side_mm，再向前（Vy>0）走 source_forward_steps 微步。
+       两项都为 0 时回退使用旧 source_enter_mm 的前进距离。 */
+    int32_t source_side_mm;
+    int32_t source_forward_steps;
 } competition_config_t;
 
 typedef struct {

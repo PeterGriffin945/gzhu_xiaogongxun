@@ -33,8 +33,8 @@
 #define K230VIS_VERSION    1
 #define K230FLIP_MAGIC     0x4B32464CU   /* 'K2FL' */
 #define K230FLIP_VERSION   1
-/* v14：取消 CH4 物料盘舵机，改为固定盘 + 3 个底座槽位角。 */
-#define COMP_SETTINGS_VERSION 14
+/* v15：进站盲走新增 source_side_mm / source_forward_steps（v14 自动迁移，值为 0）。 */
+#define COMP_SETTINGS_VERSION 15
 /* v2：速度/加速度单位从整步改为 1/16 微步，旧值必须丢弃后按新默认重来 */
 #define SETTINGS_VERSION   2
 #define SETTINGS_DEBOUNCE_US (2 * 1000 * 1000)
@@ -322,14 +322,24 @@ esp_err_t settings_load_competition(competition_config_t *config, bool *confirme
         return err;
     }
     competition_blob_t blob;
+    memset(&blob, 0, sizeof(blob));
     size_t length = sizeof(blob);
     err = nvs_get_blob(handle, SETTINGS_COMP_KEY, &blob, &length);
     nvs_close(handle);
     if (err != ESP_OK) {
         return err;
     }
-    if (length != sizeof(blob) || blob.magic != COMP_SETTINGS_MAGIC ||
-        blob.version != COMP_SETTINGS_VERSION) {
+    /* v14 -> v15：新字段追加在 competition_config_t 末尾；旧 blob 较短，
+       memset 已把新增字段清 0，因此旧行为回退到 source_enter_mm。 */
+    const size_t v14_length = offsetof(competition_blob_t, config) +
+                              offsetof(competition_config_t, source_side_mm);
+    if (blob.magic == COMP_SETTINGS_MAGIC && blob.version == 14 &&
+        length == v14_length) {
+        blob.config.source_side_mm = 0;
+        blob.config.source_forward_steps = 0;
+        ESP_LOGI(TAG, "migrated arm config v14 -> v15 (legacy source fallback)");
+    } else if (length != sizeof(blob) || blob.magic != COMP_SETTINGS_MAGIC ||
+               blob.version != COMP_SETTINGS_VERSION) {
         ESP_LOGW(TAG, "arm config ignored (len=%u ver=%u)", (unsigned)length,
                  (unsigned)blob.version);
         return ESP_ERR_INVALID_STATE;

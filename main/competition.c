@@ -122,8 +122,11 @@ static uint32_t s_sensor_seq;
 static int64_t s_sensor_changed_ms;
 static int64_t s_line_seen_ms;
 
-/* 盲走：离开黑线去物料/靶环，或抓完 3 个后回到黑线 */
-static int32_t s_blind_mm;
+/* 盲走：离开黑线去物料/靶环，或抓完 3 个后回到黑线。
+   支持两段式：先横向 dx（右为正），再纵向 dy（前为正）。 */
+static float s_blind_dx_mm;
+static float s_blind_dy_mm;
+static uint8_t s_blind_phase;   /* 0 = 先走 dx；1 = 再走 dy */
 static competition_state_t s_blind_next_state = COMPETITION_MANUAL;
 
 /* 半自动调试抓取：无锁标志供 Web 手动命令查询，暂停计时不计入 6 分钟总时限 */
@@ -196,6 +199,8 @@ static void default_config(competition_config_t *config)
         .tray_step_ms = 120,
         .tray_max_steps = 40,
         .tray_dir_sign = 1,
+        .source_side_mm = 0,        /* 巡线后先向右；0 = 回退旧 source_enter_mm */
+        .source_forward_steps = 0,  /* 向右后前进的微步数；0 = 回退旧值 */
     };
     station_detector_t detector;
     station_detector_init(&detector);
@@ -253,7 +258,10 @@ static bool valid_config(const competition_config_t *config)
         config->source_step_mm == 0 || config->source_step_mm < -5000 ||
         config->source_step_mm > 5000 ||
         config->target_step_mm == 0 || config->target_step_mm < -5000 ||
-        config->target_step_mm > 5000) {
+        config->target_step_mm > 5000 ||
+        config->source_side_mm < -5000 || config->source_side_mm > 5000 ||
+        config->source_forward_steps < -200000 ||
+        config->source_forward_steps > 200000) {
         return false;
     }
     if (config->tray_vision_enable) {
@@ -362,15 +370,23 @@ static void finish_locked(void)
     k230_link_set_mode(VISION_MODE_IDLE);
 }
 
-static void start_blind_move(int32_t mm, competition_state_t next)
+/* dx_mm：+右 / -左；dy_mm：+前 / -后；先走 dx，再走 dy */
+static void start_blind_move_xy(float dx_mm, float dy_mm, competition_state_t next)
 {
-    if (mm == 0) {
+    s_blind_next_state = next;
+    s_blind_dx_mm = dx_mm;
+    s_blind_dy_mm = dy_mm;
+    if (fabsf(dx_mm) < 0.01f && fabsf(dy_mm) < 0.01f) {
         change_state(next);
         return;
     }
-    s_blind_mm = mm;
-    s_blind_next_state = next;
+    s_blind_phase = (fabsf(dx_mm) >= 0.01f) ? 0 : 1;
     change_state(COMPETITION_BLIND_MOVE);
+}
+
+static void start_blind_move(int32_t mm, competition_state_t next)
+{
+    start_blind_move_xy(0.0f, (float)mm, next);
 }
 
 static void update_blind_move(void)
@@ -387,6 +403,12 @@ static void update_blind_move(void)
         return;
     }
     chassis_stop();
+    if (s_blind_phase == 0 && fabsf(s_blind_dy_mm) >= 0.01f) {
+        /* 横向到位，开始第二段纵向 */
+        s_blind_phase = 1;
+        change_state(COMPETITION_BLIND_MOVE);
+        return;
+    }
     /* 记录“本站在定步盲走之后”：只有这种到站才启用四向微扫 */
     s_blind_arrived = true;
     change_state(s_blind_next_state);
@@ -486,10 +508,14 @@ static bool enter_state(void)
                 abort_locked(COMPETITION_ERROR_CHASSIS);
                 return false;
             }
-            if (chassis_start_translation(0.0f, (float)s_blind_mm,
-                                          s_config.align_speed_sps) != ESP_OK) {
-                abort_locked(COMPETITION_ERROR_CHASSIS);
-                return false;
+            {
+                float dx = (s_blind_phase == 0) ? s_blind_dx_mm : 0.0f;
+                float dy = (s_blind_phase == 1) ? s_blind_dy_mm : 0.0f;
+                if (chassis_start_translation(dx, dy,
+                                              s_config.align_speed_sps) != ESP_OK) {
+                    abort_locked(COMPETITION_ERROR_CHASSIS);
+                    return false;
+                }
             }
             break;
         case COMPETITION_TARGET_SELECT: {
@@ -657,7 +683,18 @@ static void update_brake(bool source)
     if (stopped) {
         /* 站点横线离物料/靶环还有一段距离：先盲走到识别位，再开视觉 */
         if (source) {
-            start_blind_move(s_config.source_enter_mm, COMPETITION_SOURCE_PREP);
+            if (s_config.source_side_mm != 0 ||
+                s_config.source_forward_steps != 0) {
+                /* 新标定：先向右横移，再向前直行（步 → mm） */
+                float dx = (float)s_config.source_side_mm;
+                float dy = mecanum_steps_to_mps(
+                               s_config.source_forward_steps) * 1000.0f;
+                start_blind_move_xy(dx, dy, COMPETITION_SOURCE_PREP);
+            } else {
+                /* 两项都为 0：兼容旧标定的纯前进距离 */
+                start_blind_move(s_config.source_enter_mm,
+                                 COMPETITION_SOURCE_PREP);
+            }
         } else {
             start_blind_move(s_config.target_enter_mm, COMPETITION_TARGET_IDENTIFY);
         }
