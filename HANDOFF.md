@@ -2,7 +2,7 @@
 
 > 更新：2026-12-04
 > 分支：`main`；远端：`origin` = `ssh.github.com:PeterGriffin945/gzhu_xiaogongxun.git`
-> 最近代码提交：本次提交（瞬时检测方向提示 + 四向十字微扫）
+> 最近代码提交：本次提交（第一趟一键抓取 2 件；第二趟仍用 pick_once）
 > 工作区：HANDOFF 本次更新后应无功能改动；`?? .security/`、`?? main/photo.jpg` 不要提交。
 
 ---
@@ -14,14 +14,14 @@
 - CH0 底座 180° 位置舵机，慢速缓动（1°/30ms）。
 - CH8 夹爪 180° 位置舵机，快速响应；有闭爪零位下限。
 - CH4 物料盘已取消；物料盘固定，3 槽由 `tray_angles[3]` 定位。
-  三连抓/完整流程**从最里侧槽开始装**：第 1 个 → `tray_angles[2]`（180°），
-  第 2 个 → `[1]`，第 3 个 → `[0]`（≈102°）；单次抓取仍放 `[0]`。
-- 自动流程当前只做 **“赛道取料 → 装盘”**（3 个物料），抓满即 `FINISHED`；
+  **两趟方案**：第一趟 `pick_two` 从最里侧装起 `tray_angles[2]`（180°）→ `[1]`；
+  第二趟 `pick_once` 装 `[0]`（≈102°）。完整流程仍按 `[2]→[1]→[0]`。
+- 自动流程当前只做 **“赛道取料 → 装盘”**，抓满即 `FINISHED`；
   靶环 `TARGET_*` 与 `UNLOAD_AND_PLACE` 保留但不会进入。
 - 网页：
-  - “取料装盘”：启动/中止、一键应用标定、**一键抓取（单个物料）**、
-    **一键三连抓（3 个物料，原地盲走串联）**、人工调试折叠区、
-    视觉提示、执行顺序流程图与“第 n/3 个 / 盲走步进”进度提示。
+  - “取料装盘”：启动/中止、一键应用标定、**一键抓取（单个物料，第二趟）**、
+    **一键抓取（两件，第一趟）**、人工调试折叠区、
+    视觉提示、执行顺序流程图与“第 n/总数 / 盲走步进”进度提示。
   - “标定流程”：1~14 步竖向流程；每步可“确认执行/确定保存”；
     Z 用 ▲/▼ 点动，舵机填目标角度；回车=执行。
     **同一标签只标定一次**：前面保存过的标签（如“升回工位上”“松开夹爪”）
@@ -42,7 +42,7 @@
     提示 2s 内有效；若提示消失，再做**四向十字微扫**：
     左 25 → 回 → 右 25 → 回 → 前 30 → 回 → 后 30 → 回（300 微步/秒）。
     任意时刻出现稳定 `detected` → 立即刹车并转视觉对位；8 步走完仍无则中止。
-    仅“盲走到达”的识别会触发，首次原地 `pick_once/pick_three` 不搜索。
+    仅“盲走到达”的识别会触发，首次原地 `pick_once/pick_two` 不搜索。
 
 ---
 
@@ -90,7 +90,7 @@ idf.py build
 idf.py -p COMx flash monitor
 ```
 
-最近构建：`helloworld.bin = 0xFA240`，0 warning / 0 error，app 分区剩余 33%。
+最近构建：`helloworld.bin = 0xFA4D0`，0 warning / 0 error，app 分区剩余 33%。
 
 > 本机 Git Bash 调用 PowerShell 时需 `Remove-Item Env:MSYSTEM`，否则 idf.py 会打印 MSys 警告。
 
@@ -125,7 +125,7 @@ ESP 网页改动后 Ctrl+F5 强刷。
 补充项：底盘横线距离、视觉基准/容差、K230 翻转、高级参数。
 最后点“💾 保存全部标定”确认（等价 `/api/competition/config?confirm=1`）。
 
-### 抓取间距 `source_step_mm` 标定（三连抓盲走距离）
+### 抓取间距 `source_step_mm` 标定（两件抓盲走距离）
 
 在“补充 · 底盘距离”里：
 
@@ -135,7 +135,7 @@ ESP 网页改动后 Ctrl+F5 强刷。
    → `/api/competition/cmd?cmd=step_from_odom` 把里程 Y（mm）写入
    `source_step_mm` 并保存到 NVS `tuning/comp`。
 
-也可直接在输入框手改，再点“保存全部标定”。三连抓每抓完 1 个就按该值盲走。
+也可直接在输入框手改，再点“保存全部标定”。两件抓每抓完 1 个就按该值盲走。
 
 ### 重要限制
 
@@ -162,8 +162,8 @@ MANUAL
 → SOURCE_PICK_LOAD：
     底座 0° → 下降到 z_ground_pick → 夹爪张开 → 夹紧
     → 升 z_transport → 底座 tray_angles[2-picked] → 降 z_tray
-      （三连抓/完整流程从最里侧放起：180° → 140° → ≈102°，避免碰已放物料；
-        单次抓取仍落 tray_angles[0]）
+      （完整流程从最里侧放起：180° → 140° → ≈102°，避免碰已放物料；
+        两件抓只用 180° → 140°；单次抓取落 tray_angles[0]）
     → 夹爪张开 → 升 z_transport → 底座 90°
 → picked<3：BLIND_MOVE(source_step_mm) → SOURCE_PREP → …（共 3 个）
 → picked=3：FINISHED
@@ -176,25 +176,28 @@ ARM_STOW → SOURCE_PREP → SOURCE_IDENTIFY → SOURCE_ALIGN
 → SOURCE_PICK_LOAD → FINISHED
 ```
 
-一键三连抓（`cmd=pick_three`，用于现场测试/标定连续抓取）：
+第一趟 · 一键抓取两件（`cmd=pick_two`）：
 
 ```
 ARM_STOW → SOURCE_PREP → SOURCE_IDENTIFY → SOURCE_ALIGN → SOURCE_PICK_LOAD
-→ picked<3：BLIND_MOVE(source_step_mm)，停稳后 → SOURCE_PREP → …（共 3 个）
-→ picked=3：FINISHED（chassis_stop 停车）
+→ picked<2：BLIND_MOVE(source_step_mm)，停稳后 → SOURCE_PREP → …（共 2 个）
+→ picked=2：FINISHED（chassis_stop 停车）
 ```
 
-- 两者前置检查完全一致：标定确认、Z 零点有效、K230 在线、
+第二趟 · 一键抓取单个（`cmd=pick_once`）：同 pipeline，抓 1 个即 `FINISHED`，
+装最外侧 `tray_angles[0]`。
+
+- 三者前置检查完全一致：标定确认、Z 零点有效、K230 在线、
   底盘/升降 EN、执行器静止；不会循迹。
-- **不会自己找物料**：车必须已停在第 1 个物料前；三连抓按 `source_step_mm`
+- **不会自己找物料**：车必须已停在第 1 个物料前；两件抓按 `source_step_mm`
   定步盲走到下一个物料后，若视野内仍无物料，会先按瞬时检测方向小步试探，
   再做四向十字微扫，找到后交给视觉对位。
 - 盲走方向：`source_step_mm > 0` = 底盘前进（`Vy > 0`，即摄像头画面左侧方向），
   负数后退；每段 `BLIND_MOVE` 走完（`chassis_translation_done`）先停车再进下一轮
   `SOURCE_PREP`。
-- 网页按钮会先检查 EN/标定/Z/K230，并提示原因；三连抓还会校验 `sstep != 0`。
-- 进度提示：抓取阶段显示“当前抓取第 n/3 个物料”，盲走阶段显示
-  “盲走步进 X mm（前进/后退）→ 准备第 n/3 个物料”。
+- 网页按钮会先检查 EN/标定/Z/K230，并提示原因；两件抓还会校验 `sstep != 0`。
+- 进度提示按 `batch` 显示“当前抓取第 n/2 个”（两件抓）或 n/1、n/3；
+  盲走阶段显示“盲走步进 X mm（前进/后退）→ 准备第 n/总数 个物料”。
 
 调试模式：循迹到横线停车（`DEBUG_PAUSE`），人工遥控/执行/跳过；
 `/api/competition/cmd?cmd=execute` 执行本站脚本。
@@ -294,7 +297,7 @@ vx = VISION_SIGN_VX * vision_y_sign * error_y * VISION_MM_PER_PX * kp / 1000;
   - 出现稳定 `detected` → 立即刹车转 `SOURCE_ALIGN`；8 步走完仍无或总搜索超 30s
     → `ABORTED`（VISION_TIMEOUT）。首次原地抓取不搜索，只等原 12s 超时。
 - 盲走：`source_enter_mm=150`、`source_step_mm=150`；`source_exit/target_*` 当前不用。
-  - `source_step_mm` 同时用于三连抓的“抓完 1 个 → 下一个”间距；
+  - `source_step_mm` 同时用于两件抓的“抓完 1 个 → 下一个”间距；
     网页“补充 · 底盘距离”可直接改，点“保存全部标定”写入 NVS `tuning/comp`。
   - 正数 = 前进（`Vy > 0`），负数 = 后退。
 
@@ -325,7 +328,8 @@ vx = VISION_SIGN_VX * vision_y_sign * error_y * VISION_MM_PER_PX * kp / 1000;
 3. 调 600/700 限速与 `VISION_NEAR_PX`，看是否还有麦轮惯性过冲。
 4. 重新上传 `k230/servo_align.py`；否则翻转和 STATUS 反馈不生效。
 5. 一键抓取只对位不搜索；完整 3 个流程用“启动取料装盘”。
-   测试原地连续抓取用“一键三连抓”，先现场标定 `source_step_mm`（相邻物料间距）；
+   第一趟连续抓 2 个用“一键抓取（两件）”，第二趟 1 个用“一键抓取（单个物料）”；
+   先现场标定 `source_step_mm`（相邻物料间距）；
    若盲走方向相反，把该值改成负数即可。
 6. `TARGET_*` 与 `UNLOAD_AND_PLACE` 保留但当前流程不用；
    `align_nudge_mm/max_align_iterations`、`k230vis` 可后续清理。

@@ -288,7 +288,7 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
     </div>
     <div class="btnrow" style="margin:8px 0">
       <button id="pickOnce" class="primary" style="flex:1 1 0">⚡ 一键抓取（单个物料）</button>
-      <button id="pickThree" class="primary" style="flex:1 1 0">⚡⚡⚡ 一键三连抓（3 个物料）</button>
+      <button id="pickTwo" class="primary" style="flex:1 1 0">⚡⚡ 一键抓取（两件）</button>
     </div>
     <div class="btnrow" style="margin:10px 0">
       <button id="compStart" class="primary">▶ 启动取料装盘（3 个）</button>
@@ -299,10 +299,11 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
       做 10mm 小步试探，再做左右 25mm / 前后 30mm 的四向十字微扫）和
       SOURCE_ALIGN 阶段会驱动底盘，请保持周围安全；
       若长时间停在 SOURCE_IDENTIFY，先看 K230 屏幕的 raw/pass 色块数。<br>
-      三连抓从第 1 个物料前直接开始，每抓完 1 个按下方“间距 mm”盲走一步
-      （正数=前进 Vy&gt;0，即画面左侧方向），抓满 3 个后结束。<br>
-      装盘顺序固定为<b>最里侧 → 外侧</b>：第 1 个 → 3 号槽（180°），
-      第 2 个 → 2 号槽，第 3 个 → 1 号槽（≈102°），避免底座旋转碰到已放物料。
+      <b>两趟方案</b>：第一趟“一键抓取（两件）”从第 1 个物料前开始，
+      每抓完 1 个按下方“间距 mm”盲走一步（正数=前进 Vy&gt;0，即画面左侧方向），
+      抓满 2 个后结束；第二趟把车停到第 3 个物料前点“一键抓取（单个物料）”。<br>
+      装盘顺序固定为<b>最里侧 → 外侧</b>：第一趟 3 号槽（180°）→ 2 号槽（140°），
+      第二趟 1 号槽（≈102°），避免底座旋转碰到已放物料。
     </div>
     <div class="flow">
       <span class="node">收臂</span><span class="arw">→</span>
@@ -447,6 +448,7 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
           <button class="primary" data-act="exec" data-p="tray0">确认执行</button>
           <button class="ghost" data-act="save" data-p="tray0">确定保存</button>
         </div>
+        <div class="hint" style="margin-top:2px">1 号槽（≈102°）留给第二趟的单个物料。</div>
       </div>
 
       <div class="step">
@@ -487,6 +489,7 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
           <button class="primary" data-act="exec" data-p="tray1">确认执行</button>
           <button class="ghost" data-act="save" data-p="tray1">确定保存</button>
         </div>
+        <div class="hint" style="margin-top:2px">2 号槽：第一趟的第 2 个物料。</div>
       </div>
 
       <div class="step">
@@ -509,7 +512,10 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
           <button class="primary" data-act="exec" data-p="tray2">确认执行</button>
           <button class="ghost" data-act="save" data-p="tray2">确定保存</button>
         </div>
-        <div class="hint" style="margin-top:2px">⚠ 三个盘位角度必须不同，且不能等于赛道取料位 0°。</div>
+        <div class="hint" style="margin-top:2px">
+          3 号槽（最里侧 180°）：第一趟的第 1 个物料。<br>
+          ⚠ 盘位角度必须不同，且不能等于赛道取料位 0°。
+        </div>
       </div>
 
       <div class="step">
@@ -549,7 +555,7 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
         当前里程 Y：-- mm
       </div>
       <div class="hint" style="margin-top:2px">
-        <b>source_step_mm</b>：三连抓每抓完 1 个后定步盲走的距离。
+        <b>source_step_mm</b>：两件抓每抓完 1 个后定步盲走的距离。
         标定方法：车停在 1 号物料处点①清零 → 手动遥控到 2 号物料处对好 →
         点②把里程 Y 记为间距并写入 NVS（tuning/comp）。
         正数 = 前进（Vy&gt;0，画面左侧方向），负数 = 后退；也可直接在输入框手改后“保存全部标定”。
@@ -1049,7 +1055,7 @@ $("compStart").onclick = () => {
     compCommand("/api/competition/cmd?cmd=start", "比赛流程已启动");
   }
 };
-/* 一键抓取 / 三连抓共用的前置检查；失败时把原因写进 compMsg */
+/* 一键抓取（单件 / 两件）共用的前置检查；失败时把原因写进 compMsg */
 function pickReady() {
   const st = S.status || {};
   const en = st.en || [0, 0];
@@ -1076,11 +1082,11 @@ function pickReady() {
 $("pickOnce").onclick = () => {
   if (!pickReady()) return;
   if (!window.confirm("确认小车已停在物料前、物料在相机视野内？\n" +
-      "将自动转 0°、视觉对位并抓取一个物料，完成后结束。")) return;
+      "将自动转 0°、视觉对位并抓取一个物料，装 1 号槽（≈102°）后结束。")) return;
   compCommand("/api/competition/cmd?cmd=pick_once",
               "一键抓取已启动：0° → 视觉对位 → 抓取");
 };
-$("pickThree").onclick = () => {
+$("pickTwo").onclick = () => {
   if (!pickReady()) return;
   const step = (S.comp.cfg && S.comp.cfg.sstep) || 0;
   if (!step) {
@@ -1089,11 +1095,11 @@ $("pickThree").onclick = () => {
     return;
   }
   const dir = step > 0 ? "前进" : "后退";
-  if (!window.confirm("确认小车已停在第 1 个物料前、3 个物料都在前方视野内？\n" +
-      `将连续抓取 3 个物料：每抓完 1 个盲走 ${Math.abs(step)} mm（${dir}），` +
-      "第 3 个装盘后结束。全程自动，请勿手动干预。")) return;
-  compCommand("/api/competition/cmd?cmd=pick_three",
-              "一键三连抓已启动：连续抓取 3 个物料（每步盲走 " + Math.abs(step) + " mm）");
+  if (!window.confirm("确认小车已停在第 1 个物料前、第 2 个物料也在前方视野内？\n" +
+      `第一趟将连续抓取 2 个物料：抓完第 1 个后盲走 ${Math.abs(step)} mm（${dir}），` +
+      "第 2 个装盘后结束。装盘顺序：3 号槽(180°) → 2 号槽。")) return;
+  compCommand("/api/competition/cmd?cmd=pick_two",
+              "第一趟已启动：连续抓取 2 个物料（每步盲走 " + Math.abs(step) + " mm）");
 };
 $("compAbort").onclick = () => compCommand("/api/stop", "已全局中止，请重新初始化");
 $("compResume").onclick = () => {
@@ -1783,22 +1789,24 @@ function renderComp(j) {
   $("compExecute").disabled = !paused || !!j.cross;
   $("compResume").disabled = !paused || !!j.cross;
   const seconds = Math.max(0, j.run_ms / 1000).toFixed(1);
-  $("compInfo").textContent = `已装 ${j.picked}/3 · 运行 ${seconds}s · Z=${j.zpos} 步` +
+  /* batch：0=完整流程（3 个）/ 1=单件 / 2=第一趟两件 */
+  const pickTotal = j.batch || 3;
+  $("compInfo").textContent = `已装 ${j.picked}/${pickTotal} · 运行 ${seconds}s · Z=${j.zpos} 步` +
     ` | 初始化：Z ${j.zok ? "有效" : "无效"}` +
     ` / 标定 ${j.cfgok ? "已确认" : "未确认"} | 故障：${j.error}`;
 
-  /* 连续抓取进度：第 n/3 个物料 + 盲走步进提示（正常循迹流程同样适用） */
+  /* 连续抓取进度：第 n/总数 个物料 + 盲走步进提示（正常循迹流程同样适用） */
   let progressText = "";
   if (j.running) {
-    const n = Math.min((j.picked || 0) + 1, 3);
+    const n = Math.min((j.picked || 0) + 1, pickTotal);
     const step = (j.cfg && j.cfg.sstep) || 0;
     if (j.state === "BLIND_MOVE") {
       progressText = `盲走步进 ${Math.abs(step)} mm（${step >= 0 ? "前进" : "后退"}）` +
-        ` → 准备第 ${n}/3 个物料`;
+        ` → 准备第 ${n}/${pickTotal} 个物料`;
     } else if (j.state === "ARM_STOW" || j.state === "SOURCE_PREP" ||
                j.state === "SOURCE_IDENTIFY" || j.state === "SOURCE_ALIGN" ||
                j.state === "SOURCE_PICK_LOAD") {
-      progressText = `当前抓取第 ${n}/3 个物料 · ${j.state}`;
+      progressText = `当前抓取第 ${n}/${pickTotal} 个物料 · ${j.state}`;
     }
   }
   $("compProgress").textContent = progressText;
@@ -1846,7 +1854,7 @@ function renderComp(j) {
 
   $("compStart").disabled = !!j.running;
   $("pickOnce").disabled = !!j.running;
-  $("pickThree").disabled = !!j.running;
+  $("pickTwo").disabled = !!j.running;
   $("applyCalib").disabled = !!j.running;
   $("zZero").disabled = !!j.running;
   $("zSetMin").disabled = !!j.running;

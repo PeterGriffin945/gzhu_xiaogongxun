@@ -500,7 +500,7 @@ static esp_err_t competition_status_handler(httpd_req_t *req)
     int n = snprintf(buf, sizeof(buf),
         "{\"ok\":1,\"state\":\"%s\",\"error\":\"%s\",\"running\":%d,\"dmode\":%d,"
         "\"dbg\":%d,\"cross\":%d,\"pk\":%d,\"odom\":{\"x\":%.0f,\"y\":%.0f},"
-        "\"cfgok\":%d,\"zok\":%d,\"picked\":%d,\"placed\":%d,\"align\":%d,"
+        "\"cfgok\":%d,\"zok\":%d,\"picked\":%d,\"placed\":%d,\"batch\":%d,\"align\":%d,"
         "\"color\":%d,\"required\":%d,\"zpos\":%" PRId32 ",\"state_ms\":%" PRId64 ",\"run_ms\":%" PRId64 ","
         "\"tray\":{\"zero\":%d,\"slot\":%d,\"target\":%d,\"motion\":%d,\"speed\":%d,\"ms\":%" PRIu32 ",\"colors\":[%d,%d,%d]},"
         "\"link\":{\"online\":%d,\"mode\":%d,\"ack\":%d,\"frames\":%" PRIu32 "},"
@@ -523,7 +523,7 @@ static esp_err_t competition_status_handler(httpd_req_t *req)
         st.debug_paused ? 1 : 0, st.resume_crossing ? 1 : 0, st.pause_kind,
         odom_x, odom_y,
         st.config_confirmed ? 1 : 0, st.z_zero_valid ? 1 : 0, st.picked_count, st.placed_count,
-        st.align_iterations, st.current_color, st.required_color, st.z_position,
+        st.batch_picks, st.align_iterations, st.current_color, st.required_color, st.z_position,
         st.state_elapsed_ms, st.run_elapsed_ms,
         st.tray.zero_valid ? 1 : 0, st.tray.current_slot, st.tray.target_slot,
         st.tray.motion, st.tray.speed_angle, st.tray.index_duration_ms,
@@ -582,10 +582,10 @@ static esp_err_t competition_command_handler(httpd_req_t *req)
         if (err == ESP_ERR_INVALID_STATE) {
             return send_err(req, "{\"ok\":0,\"msg\":\"一键抓取前置条件不满足：确认标定/Z零点/K230在线/EN/执行器静止\"}");
         }
-    } else if (strcmp(command, "pick_three") == 0) {
-        err = competition_pick_three();
+    } else if (strcmp(command, "pick_two") == 0) {
+        err = competition_pick_two();
         if (err == ESP_ERR_INVALID_STATE) {
-            return send_err(req, "{\"ok\":0,\"msg\":\"一键三连抓前置条件不满足：确认标定/Z零点/K230在线/EN/执行器静止\"}");
+            return send_err(req, "{\"ok\":0,\"msg\":\"一键抓取两件前置条件不满足：确认标定/Z零点/K230在线/EN/执行器静止\"}");
         }
     } else if (strcmp(command, "abort") == 0) {
         competition_abort(COMPETITION_ERROR_MANUAL_STOP);

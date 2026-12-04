@@ -100,6 +100,7 @@ typedef struct {
     bool z_zero_valid;
     uint8_t picked_count;
     uint8_t placed_count;
+    uint8_t batch_picks;    /* 本次就地连续抓取目标数：0=完整流程 / 1 / 2 */
     uint8_t align_iterations;
     vision_color_t current_color;
     vision_color_t required_color;
@@ -116,15 +117,15 @@ esp_err_t competition_start(void);
 /** 一键抓取：车已停在物料前时，自动 0°→视觉对位→抓取装盘一个物料后结束。 */
 esp_err_t competition_pick_once(void);
 /**
- * @brief 一键三连抓：车已停在第 1 个物料前时，连续抓取 3 个物料。
+ * @brief 一键抓取两件（第一趟）：车已停在第 1 个物料前时，连续抓取 2 个物料。
  *
  * 序列：ARM_STOW → SOURCE_PREP → IDENTIFY → ALIGN → PICK_LOAD；
- * 每抓完 1 个且 picked<3 时盲走 source_step_mm（正=前进 Vy>0）到下一个物料，
- * 第 3 个装盘后进入 FINISHED 停车。前置检查与 competition_pick_once() 完全一致。
- * 装盘从最里侧槽开始：第 1 个 → tray_angles[2]（180°），第 2 个 → [1]，
- * 第 3 个 → [0]（≈102°），避免底座旋转碰到已放物料。
+ * 第 1 个装盘后盲走 source_step_mm（正=前进 Vy>0）到第 2 个物料，
+ * 第 2 个装盘后进入 FINISHED 停车。前置检查与 competition_pick_once() 完全一致。
+ * 装盘从最里侧槽开始：第 1 个 → tray_angles[2]（180°），第 2 个 → [1]；
+ * 最外侧 tray_angles[0]（≈102°）留给第二趟的 competition_pick_once()。
  */
-esp_err_t competition_pick_three(void);
+esp_err_t competition_pick_two(void);
 void competition_abort(competition_error_t error);
 
 /**

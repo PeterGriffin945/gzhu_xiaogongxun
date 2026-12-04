@@ -81,7 +81,8 @@ static competition_error_t s_error = COMPETITION_ERROR_NONE;
 static bool s_state_entry;
 static bool s_running;
 /* 就地连续抓取目标数：0 = 正常比赛流程（收臂后循迹）；
-   1 = 一键抓取单个；3 = 一键三连抓。非 0 时不做循迹，直接 PREP→视觉→抓放。 */
+   1 = 单趟抓 1 个（第二趟）；2 = 第一趟抓 2 个。
+   非 0 时不做循迹，直接 PREP→视觉→抓放。 */
 static uint8_t s_batch_picks;
 static bool s_config_confirmed;
 static bool s_z_zero_valid;
@@ -311,7 +312,6 @@ static void change_state(competition_state_t state)
 static void abort_locked(competition_error_t error)
 {
     s_running = false;
-    s_batch_picks = 0;
     s_blind_arrived = false;
     s_search_moving = false;
     s_search_hint_move = false;
@@ -334,7 +334,6 @@ static void abort_locked(competition_error_t error)
 static void finish_locked(void)
 {
     s_running = false;
-    s_batch_picks = 0;
     s_blind_arrived = false;
     s_search_moving = false;
     s_search_hint_move = false;
@@ -454,9 +453,10 @@ static bool enter_state(void)
             break;
         case COMPETITION_SOURCE_PICK_LOAD: {
             /* 固定物料盘装盘顺序：
-               - 三连抓/完整流程：先从最里侧放起，避免旋转时碰到已放物料
-                 第 1 个 → tray_angles[2]（180°）、第 2 个 → [1]、第 3 个 → [0]（≈102°）；
-               - 单次抓取仍落 tray_angles[0]（1 号槽）。
+               - 两件抓/完整流程：先从最里侧放起，避免旋转时碰到已放物料
+                 两件抓：第 1 个 → tray_angles[2]（180°）、第 2 个 → [1]；
+                 完整流程：第 3 个 → [0]（≈102°）；
+               - 单次抓取仍落 tray_angles[0]（1 号槽，留给第二趟）。
                下标统一由托盘槽位台账使用，颜色记录不受影响。 */
             uint8_t idx = s_picked_count < TRAY_SLOT_COUNT
                               ? s_picked_count : (TRAY_SLOT_COUNT - 1);
@@ -691,7 +691,7 @@ static void update_source_prep(void)
  * 2) 没有提示时，再执行 8 步十字搜索：
  *    左 25 → 回 → 右 25 → 回 → 前 30 → 回 → 后 30 → 回。
  * 3) 任意时刻出现稳定 detected → 立即刹车并转 SOURCE_ALIGN。
- * 首次原地 pick_once/pick_three（未盲走）保持原来的原地等待逻辑。
+ * 首次原地 pick_once/pick_two（未盲走）保持原来的原地等待逻辑。
  */
 static void update_identify(bool source)
 {
@@ -989,7 +989,7 @@ static void update_manipulator_state(bool source)
         }
         s_picked_count++;
         if (s_batch_picks > 0) {
-            /* 就地连续抓取（pick_once / pick_three）：抓满目标数即结束；
+            /* 就地连续抓取（pick_once / pick_two）：抓满目标数即结束；
                否则盲走到下一个物料，BLIND_MOVE 停稳后再进 SOURCE_PREP。 */
             if (s_picked_count >= s_batch_picks) {
                 finish_locked();
@@ -1055,7 +1055,7 @@ static void competition_update(void)
             if (manipulator_update() == MANIPULATOR_ERROR) {
                 abort_locked(COMPETITION_ERROR_MANIPULATOR);
             } else if (!manipulator_busy()) {
-                /* 一键抓取/三连抓：先收臂到 90°/Z 最高，再进本站预备转 0° */
+                /* 一键抓取（单件/两件）：先收臂到 90°/Z 最高，再进本站预备转 0° */
                 change_state(s_batch_picks > 0 ? COMPETITION_SOURCE_PREP
                                                : COMPETITION_SOURCE_TRAVEL);
             }
@@ -1277,9 +1277,9 @@ esp_err_t competition_pick_once(void)
     return start_pick_batch(1);
 }
 
-esp_err_t competition_pick_three(void)
+esp_err_t competition_pick_two(void)
 {
-    return start_pick_batch(3);
+    return start_pick_batch(2);
 }
 
 void competition_abort(competition_error_t error)
@@ -1415,6 +1415,7 @@ void competition_get_status(competition_status_t *out)
         .z_zero_valid = s_z_zero_valid,
         .picked_count = s_picked_count,
         .placed_count = s_placed_count,
+        .batch_picks = s_batch_picks,
         .align_iterations = s_align_iterations,
         .current_color = s_current_color,
         .required_color = s_required_color,
