@@ -280,13 +280,15 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
   <section class="card" style="order:-4">
     <h2>取料装盘 <span id="compState" class="badge">MANUAL</span></h2>
     <div class="statusline" id="compInfo">等待状态…</div>
+    <div class="statusline" id="compProgress" style="margin-top:2px;color:var(--acc)"></div>
     <div class="statusline" id="compMsg" style="margin-top:2px;color:var(--warn)"></div>
     <div class="pausebanner" id="compPauseBanner">站点触发：等待人工抓取...</div>
     <div class="btnrow" style="margin:8px 0">
       <button id="applyCalib" class="primary" style="flex:1 1 100%">⚡ 一键应用标定（确认 + 设零点，不启动）</button>
     </div>
     <div class="btnrow" style="margin:8px 0">
-      <button id="pickOnce" class="primary" style="flex:1 1 100%">⚡ 一键抓取（单个物料：视觉对位 + 抓取）</button>
+      <button id="pickOnce" class="primary" style="flex:1 1 0">⚡ 一键抓取（单个物料）</button>
+      <button id="pickThree" class="primary" style="flex:1 1 0">⚡⚡⚡ 一键三连抓（3 个物料）</button>
     </div>
     <div class="btnrow" style="margin:10px 0">
       <button id="compStart" class="primary">▶ 启动取料装盘（3 个）</button>
@@ -294,7 +296,9 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
     </div>
     <div class="statusline" style="color:var(--dim)">
       一键抓取只在 SOURCE_ALIGN 阶段驱动底盘；若状态一直停在 SOURCE_IDENTIFY，
-      说明 K230 没识别到物料，先看 K230 屏幕的 raw/pass 色块数。
+      说明 K230 没识别到物料，先看 K230 屏幕的 raw/pass 色块数。<br>
+      三连抓从第 1 个物料前直接开始，每抓完 1 个按下方“间距 mm”盲走一步
+      （正数=前进 Vy&gt;0，即画面左侧方向），抓满 3 个后结束。
     </div>
     <div class="flow">
       <span class="node">收臂</span><span class="arw">→</span>
@@ -529,7 +533,12 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
       <div class="ctitle"><span>补充 · 底盘距离</span></div>
       <div class="grid2">
         <label class="field">横线 → 1 号物料 mm<input type="number" data-cfg="senter"></label>
-        <label class="field">1→2、2→3 间距 mm<input type="number" data-cfg="sstep"></label>
+        <label class="field">抓完后盲走间距 mm（1→2、2→3；正=前进）<input type="number" data-cfg="sstep"></label>
+      </div>
+      <div class="hint" style="margin-top:2px">
+        <b>source_step_mm</b>：三连抓每抓完 1 个后定步盲走的距离，
+        正数 = 底盘前进（Vy&gt;0，画面左侧方向），负数 = 后退。
+        改完点最下方“保存全部标定”写入 NVS（tuning/comp），现场实测相邻物料间距后填写。
       </div>
     </div>
 
@@ -1026,31 +1035,51 @@ $("compStart").onclick = () => {
     compCommand("/api/competition/cmd?cmd=start", "比赛流程已启动");
   }
 };
-$("pickOnce").onclick = () => {
+/* 一键抓取 / 三连抓共用的前置检查；失败时把原因写进 compMsg */
+function pickReady() {
   const st = S.status || {};
   const en = st.en || [0, 0];
   if (!en[0] || !en[1]) {
-    $("compMsg").textContent = "请先打开底盘 EN 和升降 EN，再执行一键抓取";
-    return;
+    $("compMsg").textContent = "请先打开底盘 EN 和升降 EN，再执行抓取";
+    return false;
   }
   if (!S.comp || !S.comp.cfgok || !S.comp.zok) {
     $("compMsg").textContent = "请先完成标定确认和 Z 零点（可用“一键应用标定”）";
-    return;
+    return false;
   }
   if (S.comp.cfg.zpick >= S.comp.cfg.ztrans ||
       S.comp.cfg.ztray >= S.comp.cfg.ztrans) {
     $("compMsg").textContent =
       "工位下/工位中没有低于工位上（zpick/ztray >= ztrans），请重新标定后再抓取";
-    return;
+    return false;
   }
   if (!S.comp.link || !S.comp.link.online) {
-    $("compMsg").textContent = "K230 未在线，一键抓取需要视觉对位";
-    return;
+    $("compMsg").textContent = "K230 未在线，抓取需要视觉对位";
+    return false;
   }
+  return true;
+}
+$("pickOnce").onclick = () => {
+  if (!pickReady()) return;
   if (!window.confirm("确认小车已停在物料前、物料在相机视野内？\n" +
       "将自动转 0°、视觉对位并抓取一个物料，完成后结束。")) return;
   compCommand("/api/competition/cmd?cmd=pick_once",
               "一键抓取已启动：0° → 视觉对位 → 抓取");
+};
+$("pickThree").onclick = () => {
+  if (!pickReady()) return;
+  const step = (S.comp.cfg && S.comp.cfg.sstep) || 0;
+  if (!step) {
+    $("compMsg").textContent =
+      "抓完后盲走间距（source_step_mm）不能为 0，请先在标定区填写并保存";
+    return;
+  }
+  const dir = step > 0 ? "前进" : "后退";
+  if (!window.confirm("确认小车已停在第 1 个物料前、3 个物料都在前方视野内？\n" +
+      `将连续抓取 3 个物料：每抓完 1 个盲走 ${Math.abs(step)} mm（${dir}），` +
+      "第 3 个装盘后结束。全程自动，请勿手动干预。")) return;
+  compCommand("/api/competition/cmd?cmd=pick_three",
+              "一键三连抓已启动：连续抓取 3 个物料（每步盲走 " + Math.abs(step) + " mm）");
 };
 $("compAbort").onclick = () => compCommand("/api/stop", "已全局中止，请重新初始化");
 $("compResume").onclick = () => {
@@ -1581,7 +1610,7 @@ function renderParams(j) {
     `gripper_min_deg = ${v("gzmin")}    # 闭爪零位`,
     "",
     `source_enter_mm = ${v("senter")}   # 横线→1 号物料 mm`,
-    `source_step_mm  = ${v("sstep")}    # 1→2、2→3 间距 mm`,
+    `source_step_mm  = ${v("sstep")}    # 抓完盲走间距 mm（1→2、2→3；正=前进）`,
     "",
     `material_target_cx = ${v("mcx")}  material_target_cy = ${v("mcy")}`,
     `vision_tolerance_px = ${v("tol")}  vision_min_confidence = ${v("minconf")}`,
@@ -1653,6 +1682,22 @@ function renderComp(j) {
     ` | 初始化：Z ${j.zok ? "有效" : "无效"}` +
     ` / 标定 ${j.cfgok ? "已确认" : "未确认"} | 故障：${j.error}`;
 
+  /* 连续抓取进度：第 n/3 个物料 + 盲走步进提示（正常循迹流程同样适用） */
+  let progressText = "";
+  if (j.running) {
+    const n = Math.min((j.picked || 0) + 1, 3);
+    const step = (j.cfg && j.cfg.sstep) || 0;
+    if (j.state === "BLIND_MOVE") {
+      progressText = `盲走步进 ${Math.abs(step)} mm（${step >= 0 ? "前进" : "后退"}）` +
+        ` → 准备第 ${n}/3 个物料`;
+    } else if (j.state === "ARM_STOW" || j.state === "SOURCE_PREP" ||
+               j.state === "SOURCE_IDENTIFY" || j.state === "SOURCE_ALIGN" ||
+               j.state === "SOURCE_PICK_LOAD") {
+      progressText = `当前抓取第 ${n}/3 个物料 · ${j.state}`;
+    }
+  }
+  $("compProgress").textContent = progressText;
+
   $("modeComp").classList.toggle("active", !j.dmode);
   $("modeDebug").classList.toggle("active", !!j.dmode);
   $("modeComp").disabled = !!j.running;
@@ -1693,6 +1738,7 @@ function renderComp(j) {
 
   $("compStart").disabled = !!j.running;
   $("pickOnce").disabled = !!j.running;
+  $("pickThree").disabled = !!j.running;
   $("applyCalib").disabled = !!j.running;
   $("zZero").disabled = !!j.running;
   $("zSetMin").disabled = !!j.running;

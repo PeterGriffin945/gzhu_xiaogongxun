@@ -582,6 +582,11 @@ static esp_err_t competition_command_handler(httpd_req_t *req)
         if (err == ESP_ERR_INVALID_STATE) {
             return send_err(req, "{\"ok\":0,\"msg\":\"一键抓取前置条件不满足：确认标定/Z零点/K230在线/EN/执行器静止\"}");
         }
+    } else if (strcmp(command, "pick_three") == 0) {
+        err = competition_pick_three();
+        if (err == ESP_ERR_INVALID_STATE) {
+            return send_err(req, "{\"ok\":0,\"msg\":\"一键三连抓前置条件不满足：确认标定/Z零点/K230在线/EN/执行器静止\"}");
+        }
     } else if (strcmp(command, "abort") == 0) {
         competition_abort(COMPETITION_ERROR_MANUAL_STOP);
     } else if (strcmp(command, "z_zero") == 0) {

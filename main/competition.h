@@ -115,6 +115,14 @@ esp_err_t competition_init(void);
 esp_err_t competition_start(void);
 /** 一键抓取：车已停在物料前时，自动 0°→视觉对位→抓取装盘一个物料后结束。 */
 esp_err_t competition_pick_once(void);
+/**
+ * @brief 一键三连抓：车已停在第 1 个物料前时，连续抓取 3 个物料。
+ *
+ * 序列：ARM_STOW → SOURCE_PREP → IDENTIFY → ALIGN → PICK_LOAD；
+ * 每抓完 1 个且 picked<3 时盲走 source_step_mm（正=前进 Vy>0）到下一个物料，
+ * 第 3 个装盘后进入 FINISHED 停车。前置检查与 competition_pick_once() 完全一致。
+ */
+esp_err_t competition_pick_three(void);
 void competition_abort(competition_error_t error);
 
 /**

@@ -64,7 +64,9 @@ static competition_state_t s_state = COMPETITION_MANUAL;
 static competition_error_t s_error = COMPETITION_ERROR_NONE;
 static bool s_state_entry;
 static bool s_running;
-static bool s_one_shot;   /* 一键抓取：只做本站 PREP→视觉→抓取一次，抓完即结束 */
+/* 就地连续抓取目标数：0 = 正常比赛流程（收臂后循迹）；
+   1 = 一键抓取单个；3 = 一键三连抓。非 0 时不做循迹，直接 PREP→视觉→抓放。 */
+static uint8_t s_batch_picks;
 static bool s_config_confirmed;
 static bool s_z_zero_valid;
 static uint8_t s_picked_count;
@@ -278,7 +280,7 @@ static void change_state(competition_state_t state)
 static void abort_locked(competition_error_t error)
 {
     s_running = false;
-    s_one_shot = false;
+    s_batch_picks = 0;
     s_error = error;
     s_state = COMPETITION_ABORTED;
     s_state_entry = false;
@@ -297,7 +299,7 @@ static void abort_locked(competition_error_t error)
 static void finish_locked(void)
 {
     s_running = false;
-    s_one_shot = false;
+    s_batch_picks = 0;
     s_error = COMPETITION_ERROR_NONE;
     s_state = COMPETITION_FINISHED;
     s_state_entry = false;
@@ -771,8 +773,14 @@ static void update_manipulator_state(bool source)
             return;
         }
         s_picked_count++;
-        if (s_one_shot) {
-            finish_locked();
+        if (s_batch_picks > 0) {
+            /* 就地连续抓取（pick_once / pick_three）：抓满目标数即结束；
+               否则盲走到下一个物料，BLIND_MOVE 停稳后再进 SOURCE_PREP。 */
+            if (s_picked_count >= s_batch_picks) {
+                finish_locked();
+            } else {
+                start_blind_move(s_config.source_step_mm, COMPETITION_SOURCE_PREP);
+            }
             return;
         }
         if (s_picked_count >= 3) {
@@ -832,9 +840,9 @@ static void competition_update(void)
             if (manipulator_update() == MANIPULATOR_ERROR) {
                 abort_locked(COMPETITION_ERROR_MANIPULATOR);
             } else if (!manipulator_busy()) {
-                /* 一键抓取：先收臂到 90°/Z 最高，再进本站预备转 0° */
-                change_state(s_one_shot ? COMPETITION_SOURCE_PREP
-                                        : COMPETITION_SOURCE_TRAVEL);
+                /* 一键抓取/三连抓：先收臂到 90°/Z 最高，再进本站预备转 0° */
+                change_state(s_batch_picks > 0 ? COMPETITION_SOURCE_PREP
+                                               : COMPETITION_SOURCE_TRAVEL);
             }
             break;
         case COMPETITION_SOURCE_TRAVEL:
@@ -965,7 +973,7 @@ esp_err_t competition_start(void)
         lu9685_set_target_angle(LU9685_CH_BASE, s_config.manipulator.base_stow);
         apply_config();
         s_error = COMPETITION_ERROR_NONE;
-        s_one_shot = false;
+        s_batch_picks = 0;
         s_picked_count = 0;
         s_placed_count = 0;
         s_current_color = VISION_COLOR_UNKNOWN;
@@ -982,8 +990,13 @@ esp_err_t competition_start(void)
     return result;
 }
 
-esp_err_t competition_pick_once(void)
+/* 一键抓取的公共启动：picks = 本次就地连续抓取的目标数（1 或 3）。
+   前置检查（标定确认 / Z 零点 / K230 在线 / 两路 EN / 执行器静止）对两者一致。 */
+static esp_err_t start_pick_batch(uint8_t picks)
 {
+    if (picks == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
     if (safety_is_stopped()) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -1021,7 +1034,7 @@ esp_err_t competition_pick_once(void)
         tray_controller_set_zero();
         apply_config();
         s_error = COMPETITION_ERROR_NONE;
-        s_one_shot = true;
+        s_batch_picks = picks;
         s_picked_count = 0;
         s_placed_count = 0;
         s_current_color = VISION_COLOR_UNKNOWN;
@@ -1038,6 +1051,16 @@ esp_err_t competition_pick_once(void)
     }
     xSemaphoreGive(s_lock);
     return result;
+}
+
+esp_err_t competition_pick_once(void)
+{
+    return start_pick_batch(1);
+}
+
+esp_err_t competition_pick_three(void)
+{
+    return start_pick_batch(3);
 }
 
 void competition_abort(competition_error_t error)
