@@ -7,6 +7,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "esp_err.h"
+#include "station_detector.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -48,6 +49,9 @@ bool chassis_translation_done(void);
 void chassis_set_speeds(float chassis_sps, float lift_sps);
 void chassis_get_speeds(float *chassis_sps, float *lift_sps);
 void chassis_stop(void);
+
+/** 循迹模式下的横线检测参数；检测到横线会自动停车并切回 MANUAL。 */
+void chassis_set_station_config(const station_detector_config_t *config);
 /** 以当前四轮计数为起点，计算此后的底盘位移（mm），用于盲走距离标定。 */
 void chassis_reset_odometry(void);
 void chassis_get_odometry(float *dx_mm, float *dy_mm);

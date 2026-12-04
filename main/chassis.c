@@ -40,6 +40,9 @@ static volatile bool s_lift_limits_valid;
 static volatile int32_t s_lift_min_position;
 static volatile int32_t s_lift_max_position;
 static portMUX_TYPE s_control_mux = portMUX_INITIALIZER_UNLOCKED;
+/* 循迹模式横线检测：单独一个检测器，检测到横线后停车并切回 MANUAL */
+static station_detector_t s_line_station;
+static portMUX_TYPE s_station_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static float clampf(float value, float low, float high)
 {
@@ -131,6 +134,12 @@ void chassis_set_mode(chassis_mode_t mode)
     }
     s_mode = mode;
     taskEXIT_CRITICAL(&s_control_mux);
+
+    if (mode == CHASSIS_MODE_LINE) {
+        portENTER_CRITICAL(&s_station_mux);
+        station_detector_reset(&s_line_station, esp_timer_get_time() / 1000);
+        portEXIT_CRITICAL(&s_station_mux);
+    }
 }
 
 chassis_mode_t chassis_get_mode(void)
@@ -383,6 +392,17 @@ void chassis_stop(void)
     taskEXIT_CRITICAL(&s_control_mux);
 }
 
+void chassis_set_station_config(const station_detector_config_t *config)
+{
+    if (config == NULL) {
+        return;
+    }
+    portENTER_CRITICAL(&s_station_mux);
+    s_line_station.config = *config;
+    station_detector_reset(&s_line_station, esp_timer_get_time() / 1000);
+    portEXIT_CRITICAL(&s_station_mux);
+}
+
 static void publish_status(const chassis_vel_t *vel, const float wheel_mps[4],
                            const int32_t wheel_steps[4], float line_err,
                            bool line_seen, float lift_sps, uint32_t seq)
@@ -438,11 +458,24 @@ static void chassis_task(void *arg)
 
         if (mode == CHASSIS_MODE_LINE) {
             const float base_mps = mecanum_steps_to_mps((int32_t)lroundf(base_sps));
+            bool station_hit = false;
             if (ads1115_get_latest(volts, &seq)) {
                 if (seq != line_seq) {
                     float dt = (last_line_frame_us == 0) ? 0.012f
                                : (float)(now - last_line_frame_us) * 1e-6f;
                     line_omega = line_follow_update(volts, dt, &line_seen, &line_err);
+
+                    uint8_t mask = 0;
+                    for (int i = 0; i < LINE_SENSOR_COUNT; ++i) {
+                        if (line_follow_is_black(volts[i])) {
+                            mask |= (uint8_t)(1U << i);
+                        }
+                    }
+                    portENTER_CRITICAL(&s_station_mux);
+                    station_hit = station_detector_update(&s_line_station, mask,
+                                                          seq, now / 1000);
+                    portEXIT_CRITICAL(&s_station_mux);
+
                     line_seq = seq;
                     last_line_frame_us = now;
                     last_sensor_change_us = now;
@@ -453,9 +486,16 @@ static void chassis_task(void *arg)
             } else {
                 line_seen = false;
             }
-            /* 丢线不停车：基础航速始终有效，转向角沿用最近一次 PID 输出 */
-            vel.vy = base_mps;
-            vel.omega = line_omega;
+            if (station_hit) {
+                /* 循迹检测到横线：立即停车并切回 MANUAL，保持停止 */
+                chassis_stop();
+                line_omega = 0.0f;
+                line_seen = true;
+            } else {
+                /* 丢线不停车：基础航速始终有效，转向角沿用最近一次 PID 输出 */
+                vel.vy = base_mps;
+                vel.omega = line_omega;
+            }
         } else if (mode == CHASSIS_MODE_MANUAL) {
             if (now - cmd_us <= (int64_t)MANUAL_CMD_TIMEOUT_MS * 1000) {
                 vel.vx = cmd_vx;
@@ -539,6 +579,7 @@ esp_err_t chassis_init(void)
     if (s_status_mutex == NULL) {
         return ESP_ERR_NO_MEM;
     }
+    station_detector_init(&s_line_station);
     BaseType_t ret = xTaskCreatePinnedToCore(chassis_task, "chassis", 4096, NULL, 6, NULL, 1);
     return (ret == pdPASS) ? ESP_OK : ESP_ERR_NO_MEM;
 }

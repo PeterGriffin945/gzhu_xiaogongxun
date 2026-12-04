@@ -291,6 +291,8 @@ static void apply_config(void)
 {
     manipulator_configure(&s_config.manipulator);
     s_station.config = s_config.station;
+    /* 纯循迹模式也使用同一套横线参数，检测到横线自动停车 */
+    chassis_set_station_config(&s_config.station);
     /* 标定值直接变成升降软限位：开环升降没有反馈，越界只能靠这里挡住。 */
     /* 上下限按标定值安装；默认 z_min 为负，保证上电后可以先向下点动 */
     chassis_set_lift_limits(s_config.manipulator.z_min, s_config.manipulator.z_max);
