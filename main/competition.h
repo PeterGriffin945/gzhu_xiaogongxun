@@ -29,7 +29,6 @@ typedef enum {
     COMPETITION_TARGET_SELECT,
     COMPETITION_TARGET_PLACE,
     COMPETITION_PLACE_READY,   /* 摆放前：夹爪张开、Z 工位上、底座 0° */
-    COMPETITION_PLACE_WAIT,    /* 等待人工把车定位到落点，再点网页“已定位” */
     COMPETITION_PLACE_ONE,     /* 从托盘取 1 个物料放到 0° 地面 */
     COMPETITION_BLIND_MOVE,    /* 离开/返回黑线的定步盲走 */
     COMPETITION_DEBUG_PAUSE,   /* 逢横线即停：等待 Web 人工抓取 */
@@ -137,17 +136,13 @@ esp_err_t competition_pick_once(void);
 esp_err_t competition_pick_two(void);
 
 /**
- * @brief 一键摆放：按托盘颜色台账自动识别已装物料数，按底座角度从小到大取料。
+ * @brief 一键摆放：点击后直接连续执行取料摆放，不再等待二次确认。
  *
- * 启动后机械臂先转到 0°、Z 保持工位上；进入 PLACE_WAIT 等待人工把车定位到落点，
- * 再调用 competition_place_go() 执行一件摆放。放完自动回到 PLACE_WAIT，
- * 直到所有已装物料放完。全程不依赖 K230。
+ * 按托盘颜色台账自动识别已装物料数；台账为空时回退第一趟的两个槽（1、2）。
+ * 机械臂先到 0°/工位上，然后按底座角度从小到大逐件取料放到 0° 地面，
+ * 中间不回收臂、不等待人工定位。全程不依赖 K230。
  */
 esp_err_t competition_place_start(void);
-/** 人工确认“车已定位”：从 PLACE_WAIT 进入 PLACE_ONE。 */
-esp_err_t competition_place_go(void);
-/** 是否处于等待人工定位状态（允许网页手动驾驶底盘）。 */
-bool competition_place_waiting(void);
 void competition_abort(competition_error_t error);
 
 /**

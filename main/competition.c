@@ -302,27 +302,19 @@ static void apply_config(void)
 static void change_state(competition_state_t state)
 {
     int64_t now = now_ms();
-    const bool was_wait = (s_state == COMPETITION_DEBUG_PAUSE ||
-                           s_state == COMPETITION_PLACE_WAIT);
-    const bool is_wait = (state == COMPETITION_DEBUG_PAUSE ||
-                          state == COMPETITION_PLACE_WAIT);
-    if (was_wait && !is_wait) {
-        /* 人工抓取/人工定位所花时间不计入比赛总时限 */
+    if (s_state == COMPETITION_DEBUG_PAUSE && state != COMPETITION_DEBUG_PAUSE) {
+        /* 人工抓取所花时间不计入比赛总时限 */
         if (s_run_started_ms > 0 && s_pause_started_ms > 0) {
             s_run_started_ms += now - s_pause_started_ms;
         }
-        if (s_state == COMPETITION_DEBUG_PAUSE) {
-            s_debug_paused = false;
-            s_resume_pending = false;
-            s_resume_crossing = false;
-            s_pause_kind = DEBUG_STATION_NONE;
-        }
+        s_debug_paused = false;
+        s_resume_pending = false;
+        s_resume_crossing = false;
+        s_pause_kind = DEBUG_STATION_NONE;
     }
     if (state == COMPETITION_DEBUG_PAUSE) {
         s_pause_started_ms = now;
         s_debug_paused = true;
-    } else if (state == COMPETITION_PLACE_WAIT) {
-        s_pause_started_ms = now;
     }
     s_state = state;
     s_state_started_ms = now;
@@ -535,11 +527,8 @@ static bool enter_state(void)
         case COMPETITION_PLACE_READY:
             /* 摆放不依赖视觉；顺手把 K230 切回 IDLE（离线也不影响） */
             (void)k230_link_set_mode(VISION_MODE_IDLE);
-            /* 夹爪张开 → Z 工位上 → 底座 0°；随后等待人工定位 */
+            /* 夹爪张开 → Z 工位上 → 底座 0° */
             err = manipulator_start(MANIPULATOR_OP_PLACE_READY);
-            break;
-        case COMPETITION_PLACE_WAIT:
-            /* 等网页 competition_place_go()；期间允许手动驾驶底盘 */
             break;
         case COMPETITION_PLACE_ONE:
             /* 人工已定位：先停住底盘，再按“角度小优先”的槽位取料摆放 */
@@ -1118,8 +1107,8 @@ static void update_place_one(void)
     if (s_placed_count >= s_batch_places) {
         finish_locked();
     } else {
-        /* 停在 0°/运输位；人工把车开到下一个落点后再点“已定位” */
-        change_state(COMPETITION_PLACE_WAIT);
+        /* 直接继续下一件：机械臂停在 0°/运输位，立即转去下一个槽取料 */
+        change_state(COMPETITION_PLACE_ONE);
     }
 }
 
@@ -1130,8 +1119,7 @@ static void competition_update(void)
         return;
     }
     int64_t current = now_ms();
-    const bool paused = (s_state == COMPETITION_DEBUG_PAUSE ||
-                         s_state == COMPETITION_PLACE_WAIT);
+    const bool paused = (s_state == COMPETITION_DEBUG_PAUSE);
     /* 人工抓取暂停期间不受 6 分钟总时限与 K230 在线状态约束，
        恢复时会把暂停时长从总时限中扣除。 */
     if (!paused && current - s_run_started_ms >= COMPETITION_RUN_LIMIT_MS) {
@@ -1205,12 +1193,9 @@ static void competition_update(void)
             if (manipulator_update() == MANIPULATOR_ERROR) {
                 abort_locked(COMPETITION_ERROR_MANIPULATOR);
             } else if (!manipulator_busy()) {
-                /* 已到 0°/运输位，等人工把车定位到落点后点“已定位” */
-                change_state(COMPETITION_PLACE_WAIT);
+                /* 已到 0°/运输位，直接开始第一件 */
+                change_state(COMPETITION_PLACE_ONE);
             }
-            break;
-        case COMPETITION_PLACE_WAIT:
-            /* 什么都不做：允许网页手动驾驶底盘，等 place_go */
             break;
         case COMPETITION_PLACE_ONE:
             if (current - s_state_started_ms > COMPETITION_ACTION_TIMEOUT_MS) {
@@ -1386,9 +1371,10 @@ esp_err_t competition_pick_two(void)
 }
 
 /**
- * @brief 一键摆放：按托盘颜色台账自动识别已装物料，按底座角度升序取料。
+ * @brief 一键摆放：点击后直接连续执行取料摆放，不再等待二次确认。
  *
- * 机械臂先到 0°/运输位，随后进入 PLACE_WAIT；人工定位后由 place_go 触发一件。
+ * 按托盘颜色台账自动识别已装物料；台账为空时回退第一趟的两个槽（1、2）。
+ * 按底座角度从小到大逐件取料放到 0° 地面，中间不回收臂、不等待定位。
  * 不依赖 K230，也不清空颜色台账（那是取料流程负责记录的）。
  */
 esp_err_t competition_place_start(void)
@@ -1413,69 +1399,51 @@ esp_err_t competition_place_start(void)
             }
         }
         if (count == 0) {
-            /* 没有颜色台账就无法知道哪些槽有料；请先完成一次取料 */
-            result = ESP_ERR_INVALID_STATE;
-        } else {
-            /* 按底座角度从小到大排序：先取角度小的那个 */
-            for (uint8_t i = 0; i < count; ++i) {
-                uint8_t best = i;
-                for (uint8_t j = (uint8_t)(i + 1); j < count; ++j) {
-                    if (s_config.manipulator.tray_angles[candidates[j]] <
-                        s_config.manipulator.tray_angles[candidates[best]]) {
-                        best = j;
-                    }
-                }
-                if (best != i) {
-                    uint8_t tmp = candidates[i];
-                    candidates[i] = candidates[best];
-                    candidates[best] = tmp;
-                }
-            }
-            for (uint8_t i = 0; i < count; ++i) {
-                s_place_order[i] = candidates[i];
-            }
-            s_place_order_count = count;
-            s_batch_places = count;
-            s_batch_picks = 0;   /* 网页显示改为摆放进度 */
-            stepper_set_chassis_enable(true);
-            stepper_set_lift_enable(true);
-            chassis_stop();
-            apply_config();
-            s_error = COMPETITION_ERROR_NONE;
-            s_placed_count = 0;
-            s_current_color = VISION_COLOR_UNKNOWN;
-            s_required_color = VISION_COLOR_UNKNOWN;
-            s_debug_paused = false;
-            s_resume_pending = false;
-            s_resume_crossing = false;
-            s_pause_started_ms = 0;
-            s_run_started_ms = now_ms();
-            s_running = true;
-            change_state(COMPETITION_PLACE_READY);
+            /* 台账为空（例如中间断过电）：按第一趟取料常用的两个槽回退，
+               不再因为“没有颜色记录”拒绝用户的一键摆放。 */
+            candidates[0] = 1;
+            candidates[1] = 2;
+            count = 2;
         }
+        /* 按底座角度从小到大排序：先取角度小的那个 */
+        for (uint8_t i = 0; i < count; ++i) {
+            uint8_t best = i;
+            for (uint8_t j = (uint8_t)(i + 1); j < count; ++j) {
+                if (s_config.manipulator.tray_angles[candidates[j]] <
+                    s_config.manipulator.tray_angles[candidates[best]]) {
+                    best = j;
+                }
+            }
+            if (best != i) {
+                uint8_t tmp = candidates[i];
+                candidates[i] = candidates[best];
+                candidates[best] = tmp;
+            }
+        }
+        for (uint8_t i = 0; i < count; ++i) {
+            s_place_order[i] = candidates[i];
+        }
+        s_place_order_count = count;
+        s_batch_places = count;
+        s_batch_picks = 0;   /* 网页显示改为摆放进度 */
+        stepper_set_chassis_enable(true);
+        stepper_set_lift_enable(true);
+        chassis_stop();
+        apply_config();
+        s_error = COMPETITION_ERROR_NONE;
+        s_placed_count = 0;
+        s_current_color = VISION_COLOR_UNKNOWN;
+        s_required_color = VISION_COLOR_UNKNOWN;
+        s_debug_paused = false;
+        s_resume_pending = false;
+        s_resume_crossing = false;
+        s_pause_started_ms = 0;
+        s_run_started_ms = now_ms();
+        s_running = true;
+        change_state(COMPETITION_PLACE_READY);
     }
     xSemaphoreGive(s_lock);
     return result;
-}
-
-esp_err_t competition_place_go(void)
-{
-    if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(100)) != pdTRUE) {
-        return ESP_ERR_TIMEOUT;
-    }
-    esp_err_t result = ESP_ERR_INVALID_STATE;
-    if (s_running && s_state == COMPETITION_PLACE_WAIT) {
-        change_state(COMPETITION_PLACE_ONE);
-        result = ESP_OK;
-    }
-    xSemaphoreGive(s_lock);
-    return result;
-}
-
-bool competition_place_waiting(void)
-{
-    /* 无锁读取：HTTP 手动驾驶命令不能被状态机锁阻塞 */
-    return s_running && s_state == COMPETITION_PLACE_WAIT;
 }
 
 void competition_abort(competition_error_t error)
@@ -1803,8 +1771,8 @@ const char *competition_state_name(competition_state_t state)
         "SOURCE_PREP", "SOURCE_IDENTIFY", "SOURCE_ALIGN", "SOURCE_PICK_LOAD",
         "SOURCE_INDEX",
         "TARGET_TRAVEL", "TARGET_BRAKE", "TARGET_IDENTIFY", "TARGET_ALIGN",
-        "TARGET_SELECT", "TARGET_PLACE", "PLACE_READY", "PLACE_WAIT",
-        "PLACE_ONE", "BLIND_MOVE", "DEBUG_PAUSE", "FINISHED", "ABORTED",
+        "TARGET_SELECT", "TARGET_PLACE", "PLACE_READY", "PLACE_ONE",
+        "BLIND_MOVE", "DEBUG_PAUSE", "FINISHED", "ABORTED",
     };
     return (state <= COMPETITION_ABORTED) ? names[state] : "UNKNOWN";
 }

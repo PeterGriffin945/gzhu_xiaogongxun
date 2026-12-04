@@ -122,8 +122,7 @@ static bool manual_allowed_or_debug(httpd_req_t *req)
     if (safety_blocked(req)) {
         return false;
     }
-    if (!competition_auto_active() || competition_debug_paused() ||
-        competition_place_waiting()) {
+    if (!competition_auto_active() || competition_debug_paused()) {
         return true;
     }
     httpd_resp_set_status(req, "409 Conflict");
@@ -593,12 +592,7 @@ static esp_err_t competition_command_handler(httpd_req_t *req)
     } else if (strcmp(command, "place_start") == 0) {
         err = competition_place_start();
         if (err == ESP_ERR_INVALID_STATE) {
-            return send_err(req, "{\"ok\":0,\"msg\":\"没有已装物料记录（请先完成取料），或急停/流程正在运行\"}");
-        }
-    } else if (strcmp(command, "place_go") == 0) {
-        err = competition_place_go();
-        if (err == ESP_ERR_INVALID_STATE) {
-            return send_err(req, "{\"ok\":0,\"msg\":\"当前不在等待定位状态\"}");
+            return send_err(req, "{\"ok\":0,\"msg\":\"摆放失败：急停未解除或已有流程在运行\"}");
         }
     } else if (strcmp(command, "abort") == 0) {
         competition_abort(COMPETITION_ERROR_MANUAL_STOP);

@@ -291,10 +291,7 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
       <button id="pickTwo" class="primary" style="flex:1 1 0">⚡⚡ 一键抓取（两件）</button>
     </div>
     <div class="btnrow" style="margin:8px 0">
-      <button id="placeStart" class="primary" style="flex:1 1 100%">🧺 一键摆放物料（自动识别已装）</button>
-    </div>
-    <div class="btnrow" style="margin:8px 0">
-      <button id="placeGo" class="primary" style="flex:1 1 100%" disabled>▶ 已定位，开始摆放</button>
+      <button id="placeStart" class="primary" style="flex:1 1 100%">🧺 一键摆放物料（直接执行）</button>
     </div>
     <div class="btnrow" style="margin:10px 0">
       <button id="compStart" class="primary">▶ 启动取料装盘（3 个）</button>
@@ -310,9 +307,9 @@ details{margin-top:12px}summary{cursor:pointer;font-size:12px;color:var(--acc);m
       抓满 2 个后结束；第二趟把车停到第 3 个物料前点“一键抓取（单个物料）”。<br>
       装盘顺序固定为<b>最里侧 → 外侧</b>：第一趟 3 号槽（180°）→ 2 号槽（140°），
       第二趟 1 号槽（≈102°），避免底座旋转碰到已放物料。<br>
-      <b>摆放</b>：点“一键摆放物料”后机械臂转到 0°、Z 保持工位上；
-      把车开到落点后点“已定位，开始摆放”。程序按<b>角度从小到大</b>
-      从已装槽取料，放到 0° 地面，再抬回工位上；换下一个落点后再次点“已定位”。
+      <b>摆放</b>：先把车停到落点，点“一键摆放物料”后程序立即连续执行：
+      机械臂转到 0°、按<b>角度从小到大</b>从已装槽取料，放到 0° 地面，
+      再抬回工位上并继续下一件，直到全部放完。中途不需要再点确认。
       摆放动作不使用 K230，也不需要标定确认/Z 零点。
     </div>
     <div class="flow">
@@ -1133,25 +1130,8 @@ $("pickTwo").onclick = () => {
               "第一趟已启动：连续抓取 2 个物料（每步盲走 " + Math.abs(step) + " mm）");
 };
 $("placeStart").onclick = () => {
-  if (!S.comp) {
-    $("compMsg").textContent = "状态未就绪，请稍等…";
-    return;
-  }
-  const colors = (S.comp.tray && S.comp.tray.colors) || [];
-  const loaded = colors.filter(c => c !== 0).length;
-  if (!loaded) {
-    $("compMsg").textContent =
-      "没有已装物料记录：请先完成取料（中途不要断电），再一键摆放";
-    return;
-  }
-  if (!window.confirm(`检测到 ${loaded} 个已装物料，将按托盘角度从小到大摆放。\n` +
-      "点击后机械臂转到 0°、Z 保持工位上；把车开到落点后再点“已定位，开始摆放”。")) return;
   compCommand("/api/competition/cmd?cmd=place_start",
-              "摆放已启动：机械臂准备到 0°，等待你定位");
-};
-$("placeGo").onclick = () => {
-  compCommand("/api/competition/cmd?cmd=place_go",
-              "已定位：开始取料摆放");
+              "摆放已启动：机械臂直接执行取料摆放");
 };
 $("compAbort").onclick = () => compCommand("/api/stop", "已全局中止，请重新初始化");
 $("compResume").onclick = () => {
@@ -1964,11 +1944,8 @@ function renderComp(j) {
     if (placeMode) {
       if (j.state === "PLACE_READY") {
         progressText = "机械臂正在转到 0°（夹爪张开 / Z 工位上）…";
-      } else if (j.state === "PLACE_WAIT") {
-        progressText = `等待定位：把车开到落点后点“已定位，开始摆放”` +
-          `（第 ${n}/${total} 件）`;
       } else if (j.state === "PLACE_ONE") {
-        progressText = `正在摆放第 ${n}/${total} 件（托盘 → 0° 地面）`;
+        progressText = `正在连续摆放第 ${n}/${total} 件（托盘 → 0° 地面）`;
       }
     } else {
       const step = (j.cfg && j.cfg.sstep) || 0;
@@ -2029,7 +2006,6 @@ function renderComp(j) {
   $("pickOnce").disabled = !!j.running;
   $("pickTwo").disabled = !!j.running;
   $("placeStart").disabled = !!j.running;
-  $("placeGo").disabled = !(j.running && j.state === "PLACE_WAIT");
   $("applyCalib").disabled = !!j.running;
   $("zZero").disabled = !!j.running;
   $("zSetMin").disabled = !!j.running;
