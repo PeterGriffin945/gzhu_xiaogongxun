@@ -239,6 +239,8 @@ if TOUCH is not None:
         touch = TOUCH(0)
     except Exception as error:
         print("touch init failed:", error)
+print("TOUCH ready" if touch is not None
+      else "TOUCH unavailable: START button is drawn but inactive")
 
 
 def uart_send(raw):
