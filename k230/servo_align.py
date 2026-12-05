@@ -18,6 +18,13 @@ import os
 from machine import UART
 from machine import FPIOA
 
+# 触摸屏：不同固件/板型的 TOUCH 支持不完全一致，缺失时只关闭“一键发车”，
+# 不影响视觉和串口主流程。
+try:
+    from machine import TOUCH
+except Exception:
+    TOUCH = None
+
 from media.sensor import Sensor
 from media.display import Display
 from media.media import MediaManager
@@ -68,10 +75,26 @@ STABLE_FRAMES = 3
 
 MODE_IDLE, MODE_MATERIAL, MODE_RING, MODE_TRAY = 0, 1, 2, 3
 COLOR_UNKNOWN, COLOR_RED, COLOR_GREEN, COLOR_BLUE = 0, 1, 2, 3
-TYPE_COMMAND, TYPE_HEARTBEAT, TYPE_ACK, TYPE_DETECTION, TYPE_TARGET, TYPE_CONFIG, TYPE_FLIP, TYPE_FLIP_STATE = (
-    0x01, 0x02, 0x03, 0x10, 0x04, 0x05, 0x06, 0x07)
+TYPE_COMMAND, TYPE_HEARTBEAT, TYPE_ACK, TYPE_DETECTION, TYPE_TARGET, TYPE_CONFIG, TYPE_FLIP, TYPE_FLIP_STATE, TYPE_FLASH, TYPE_START = (
+    0x01, 0x02, 0x03, 0x10, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09)
 
 MATERIAL_COLORS = [COLOR_RED, COLOR_GREEN, COLOR_BLUE]
+
+# 抓取确认后 ESP 下发 FLASH：整屏亮物料颜色
+FLASH_COLORS = {
+    COLOR_RED:   (210, 30, 30),
+    COLOR_GREEN: (30, 190, 70),
+    COLOR_BLUE:  (30, 80, 220),
+}
+FLASH_NAMES = {
+    COLOR_RED: "RED",
+    COLOR_GREEN: "GREEN",
+    COLOR_BLUE: "BLUE",
+}
+
+# 屏幕右下角“一键发车”按钮（坐标为 640x480 显示坐标）
+START_BUTTON = (FRAME_W - 250, FRAME_H - 92, 240, 76)
+START_COOLDOWN_MS = 2000
 
 # ========================= 串口端口选择 =========================
 UART_ID = UART.UART1
@@ -209,6 +232,14 @@ sensor.run()
 
 time.sleep(2)
 
+# 系统默认触摸设备 0。失败时只禁用触摸发车，屏幕/视觉继续工作。
+touch = None
+if TOUCH is not None:
+    try:
+        touch = TOUCH(0)
+    except Exception as error:
+        print("touch init failed:", error)
+
 
 def uart_send(raw):
     global tx_frames
@@ -265,6 +296,11 @@ FLIP_HMIRROR = False
 FLIP_VMIRROR = False
 SW_HFLIP = False
 SW_VFLIP = False
+start_seq = 0
+last_start_ms = time.ticks_add(time.ticks_ms(), -START_COOLDOWN_MS)
+flash_until = 0
+flash_color = (0, 0, 0)
+flash_name = ""
 
 os.exitpoint(os.EXITPOINT_ENABLE)
 
@@ -272,6 +308,26 @@ try:
     while True:
         os.exitpoint()
         now = time.ticks_ms()
+
+        # 0. 触摸屏“一键发车”：点中右下角按钮后连发 3 帧，抗 UART 干扰。
+        if touch is not None:
+            try:
+                points = touch.read(1)
+            except Exception:
+                try:
+                    points = touch.read()
+                except Exception:
+                    points = ()
+            for pt in points or ():
+                bx, by, bw, bh = START_BUTTON
+                if bx <= pt.x < bx + bw and by <= pt.y < by + bh:
+                    if time.ticks_diff(now, last_start_ms) >= START_COOLDOWN_MS:
+                        for _ in range(3):
+                            uart_send(build_frame(TYPE_START, start_seq,
+                                                  b"\x01"))
+                            start_seq = (start_seq + 1) & 0xFF
+                        last_start_ms = now
+                    break
 
         # 1. 接收 ESP 命令并 ACK（保留准星和翻转指令，忽略 0x05 旧配置覆盖）
         try:
@@ -307,6 +363,17 @@ try:
                     uart_send(build_frame(TYPE_FLIP_STATE, flip_seq,
                                           bytes((flip_state(),))))
                     flip_seq = (flip_seq + 1) & 0xFF
+                elif msg_type == TYPE_FLASH and len(payload) >= 1:
+                    # 抓取确认：整屏亮物料颜色；payload = color [+ ms LE16]
+                    rgb = FLASH_COLORS.get(payload[0])
+                    if rgb is not None:
+                        duration = 3000
+                        if len(payload) >= 3:
+                            duration = payload[1] | (payload[2] << 8)
+                        duration = max(100, min(10000, duration))
+                        flash_color = rgb
+                        flash_name = FLASH_NAMES.get(payload[0], "")
+                        flash_until = time.ticks_add(now, duration)
 
         # 2. 心跳
         if time.ticks_diff(now, last_hb) >= HEARTBEAT_MS:
@@ -523,6 +590,20 @@ try:
             det_seq = (det_seq + 1) & 0xFF
             last_det = now
 
+        # 抓取确认后的全屏颜色闪烁（覆盖所有预览内容）；否则显示预览和发车按钮
+        if time.ticks_diff(flash_until, time.ticks_ms()) > 0:
+            img.draw_rectangle(0, 0, FRAME_W, FRAME_H,
+                               color=flash_color, fill=True)
+            img.draw_string_advanced(FRAME_W // 2 - 70, FRAME_H // 2 - 28, 48,
+                                     flash_name, color=(255, 255, 255))
+        else:
+            bx, by, bw, bh = START_BUTTON
+            img.draw_rectangle(bx, by, bw, bh, color=(0, 110, 200), fill=True)
+            img.draw_rectangle(bx, by, bw, bh, color=(255, 255, 255),
+                               thickness=2)
+            img.draw_string_advanced(bx + 14, by + 22, 24,
+                                     "一键发车 START", color=(255, 255, 255))
+
         Display.show_image(img)
         time.sleep_ms(2)
 
@@ -532,6 +613,11 @@ except BaseException as error:
     print("exception:", error)
 
 finally:
+    try:
+        if touch is not None:
+            touch.deinit()
+    except Exception:
+        pass
     try:
         if isinstance(sensor, Sensor):
             sensor.stop()

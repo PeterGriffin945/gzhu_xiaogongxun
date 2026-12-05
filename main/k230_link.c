@@ -25,6 +25,7 @@ static uint16_t s_target_x = 320;
 static uint16_t s_target_y = 240;
 static uint16_t s_target_region = 20;
 static uint8_t s_flip_flags;   /* 请求的翻转：bit0 左右，bit1 上下 */
+static bool s_start_requested; /* K230 触摸屏“一键发车”请求 */
 
 static int64_t now_ms(void)
 {
@@ -107,6 +108,11 @@ static void handle_frame(const vision_frame_t *frame)
     } else if (frame->type == VISION_MSG_FLIP_STATE && frame->length == 1) {
         taskENTER_CRITICAL(&s_state_mux);
         s_status.flip_flags = frame->payload[0] & 0x03;
+        taskEXIT_CRITICAL(&s_state_mux);
+    } else if (frame->type == VISION_MSG_START && frame->length <= 1) {
+        /* 触摸屏点击“一键发车”：只置位，由比赛任务在安全上下文里启动 */
+        taskENTER_CRITICAL(&s_state_mux);
+        s_start_requested = true;
         taskEXIT_CRITICAL(&s_state_mux);
     }
 }
@@ -283,6 +289,32 @@ void k230_link_set_flip(bool hmirror, bool vmirror)
     if (k230_link_online()) {
         (void)send_frame(VISION_MSG_FLIP, &flags, 1, NULL);
     }
+}
+
+esp_err_t k230_link_flash_color(vision_color_t color, uint16_t duration_ms)
+{
+    if (color < VISION_COLOR_RED || color > VISION_COLOR_BLUE) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!k230_link_online()) {
+        return ESP_OK;
+    }
+    uint8_t payload[3] = {
+        (uint8_t)color,
+        (uint8_t)(duration_ms & 0xFF),
+        (uint8_t)(duration_ms >> 8),
+    };
+    return send_frame(VISION_MSG_FLASH, payload, sizeof(payload), NULL);
+}
+
+bool k230_link_take_start_request(void)
+{
+    bool requested;
+    taskENTER_CRITICAL(&s_state_mux);
+    requested = s_start_requested;
+    s_start_requested = false;
+    taskEXIT_CRITICAL(&s_state_mux);
+    return requested;
 }
 
 bool k230_link_online(void)

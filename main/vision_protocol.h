@@ -20,6 +20,8 @@ typedef enum {
     /* 0x05 原 VISION_MSG_CONFIG：阈值/ROI 配置帧已废弃，编号保留不复用。 */
     VISION_MSG_FLIP = 0x06,     /* 网页控制翻转：bit0 左右，bit1 上下 */
     VISION_MSG_FLIP_STATE = 0x07, /* K230 回报当前翻转状态 */
+    VISION_MSG_FLASH = 0x08,    /* 抓取确认：K230 全屏亮物料颜色：color + uint16 ms */
+    VISION_MSG_START = 0x09,    /* K230 触摸屏“一键发车”请求（K230→ESP） */
     VISION_MSG_DETECTION = 0x10,
 } vision_message_type_t;
 

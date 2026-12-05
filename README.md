@@ -28,7 +28,7 @@ ESP32-S3（ESP-IDF 6.1 / FreeRTOS 1000Hz）麦克纳姆轮工程车，K230D 视�
 
 当前构建：
 
-- `helloworld.bin = 0x102920`（约 1.01 MiB），2MB Flash / 1500K app 分区剩余 **31%**。
+- `helloworld.bin = 0x1029E0`（约 1.01 MiB），2MB Flash / 1500K app 分区剩余 **31%**。
 - `main/` 约 11,457 行 C/H；`k230/` 约 1,712 行 Python（含历史参考脚本）。
 - `idf.py build` 通过；网页内嵌 JS 已做语法与 DOM 引用校验。
 
@@ -219,6 +219,11 @@ powershell.exe -NoProfile -Command '
 
 - 现役板型：DNK230D，运行 `k230/servo_align.py`（拷到板子作为 `main.py` 运行）。
 - 阈值/ROI/过滤参数在 `servo_align.py` 顶部“现场参数”区，ESP 不再下发。
+- 触摸屏右下角有 **「一键发车 START」** 按钮：点一下 K230 连发 3 帧 START，
+  ESP 收到后等价于点网页“启动完整比赛”（急停锁存/流程运行中会忽略）。
+- 抓取动作确认启动后，ESP 下发 FLASH，K230 **整屏亮该物料颜色 3 秒**
+  （红/绿/蓝），随后自动回到摄像头预览。
+- 触摸初始化失败只禁用按钮，不影响视觉/串口；换固件/板型可调 `TOUCH(0)`。
 - 改完网页/固件后浏览器 **Ctrl+F5** 强刷。
 
 ### 4.3 Wi-Fi
@@ -473,6 +478,8 @@ A5 5A | ver 0x01 | type | seq | len | payload | CRC8(0x07)
 | `0x05` CONFIG | — | **已废弃**，编号保留不复用 |
 | `0x06` FLIP | ESP→K230 | 1 字节：bit0 左右翻转，bit1 上下翻转 |
 | `0x07` FLIP_STATE | K230→ESP | 1 字节：当前翻转状态 |
+| `0x08` FLASH | ESP→K230 | 3 字节：color + 时长 ms（uint16 LE）；整屏亮物料颜色 |
+| `0x09` START | K230→ESP | 0/1 字节：触摸屏“一键发车”请求，ESP 会去重后启动比赛 |
 | `0x10` DETECTION | K230→ESP | 11 字节：mode/color/flags/cx/cy/area/conf/reserved |
 
 - flags：bit0 detected / bit1 stable / bit2 inside（准星方框内）。
@@ -484,8 +491,9 @@ A5 5A | ver 0x01 | type | seq | len | payload | CRC8(0x07)
 ### 8.4 K230 端入口
 
 - **现役 DNK230D：`k230/servo_align.py`**（UART1 / GPIO40/41、VGA 640×480、ST7701）。
+  支持 TOUCH 一键发车、FLASH 全屏颜色和原有命令/心跳/检测帧。
 - `k230/main.py + protocol.py + vision.py + config.py`：通用 QVGA 320×240 / UART2 版本，
-  支持 COMMAND/HEARTBEAT/ACK/DETECTION，不支持 TARGET/FLIP；仅作参考。
+  支持 COMMAND/HEARTBEAT/ACK/DETECTION，不支持 TARGET/FLIP/触摸/FLASH；仅作参考。
 - `k230/from_Gemini.py`：历史参考脚本，无任何代码导入，不参与部署。
 - 若切到通用 QVGA 版本，默认准星要从 320/240 改为 160/120。
 

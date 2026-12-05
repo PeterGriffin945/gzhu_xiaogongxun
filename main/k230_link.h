@@ -41,6 +41,12 @@ void k230_link_set_target(uint16_t x, uint16_t y, uint16_t region);
 /** 控制 K230 左右/上下翻转；会缓存并周期重发，K230 通过 FLIP_STATE 回报。 */
 void k230_link_set_flip(bool hmirror, bool vmirror);
 
+/** 抓取确认后让 K230 全屏亮该物料颜色 duration_ms 毫秒；K230 离线时忽略。 */
+esp_err_t k230_link_flash_color(vision_color_t color, uint16_t duration_ms);
+
+/** K230 触摸屏“一键发车”请求：取走一次请求（读取并清零）。 */
+bool k230_link_take_start_request(void);
+
 bool k230_link_online(void);
 bool k230_link_result_fresh(vision_mode_t mode);
 void k230_link_get_result(vision_result_t *out);

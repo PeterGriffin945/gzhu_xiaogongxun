@@ -63,6 +63,8 @@
 /* 越过上面的停车点后继续倒退找第一条横线的最大额外距离；找到后原地再退 90mm */
 #define COMPETITION_RETURN_SEARCH_MM 500.0f
 #define COMPETITION_RETURN_BACKOFF_MM 90.0f
+/* 抓取确认后 K230 全屏亮物料颜色的时长 */
+#define COMPETITION_COLOR_FLASH_MS 3000
 /* 取/放回零后的脱离动作（摄像头 90° 安装）：
    视野下 = 底盘左（dx=-70），视野左 = 底盘前（dy=+70）。 */
 #define COMPETITION_POST_ACTION_LEFT_MM     70.0f
@@ -628,6 +630,11 @@ static bool enter_state(void)
             }
             manipulator_set_tray_slot(s_current_tray_slot);
             err = manipulator_start(MANIPULATOR_OP_PICK_AND_LOAD);
+            if (err == ESP_OK && s_current_color != VISION_COLOR_UNKNOWN) {
+                /* 抓取动作已确认启动：让 K230 全屏亮该物料颜色 3 秒 */
+                (void)k230_link_flash_color(s_current_color,
+                                            COMPETITION_COLOR_FLASH_MS);
+            }
             break;
         }
         case COMPETITION_BLIND_MOVE:
@@ -1545,6 +1552,11 @@ static void competition_task(void *arg)
     TickType_t last_wake = xTaskGetTickCount();
     while (1) {
         vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(COMPETITION_PERIOD_MS));
+        /* K230 触摸屏“一键发车”：与网页“启动完整比赛”等价。
+           在拿比赛锁之前调用，competition_start() 自己会加锁。 */
+        if (k230_link_take_start_request()) {
+            (void)competition_start();
+        }
         if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
             competition_update();
             xSemaphoreGive(s_lock);
