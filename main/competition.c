@@ -69,8 +69,8 @@
    视野下 = 底盘左（dx=-70），视野左 = 底盘前（dy=+70）。 */
 #define COMPETITION_POST_ACTION_LEFT_MM     70.0f
 #define COMPETITION_POST_ACTION_FORWARD_MM  70.0f
-/* 70/70 脱离后进入循迹：先不管横线（尤其全黑），直接走 2 秒 */
-#define COMPETITION_POST_RETURN_IGNORE_MS   2000
+/* 70/70 脱离后先盲走 2 秒，再切回循迹 */
+#define COMPETITION_BLIND_FORWARD_MS 2000
 #define COMPETITION_BRAKE_TIMEOUT_MS 1800
 #define COMPETITION_BRAKE_MARGIN_MS 800
 #define COMPETITION_SENSOR_TIMEOUT_MS 500
@@ -165,11 +165,8 @@ static uint8_t s_blind_phase;   /* 0 = 先走 dx；1 = 再走 dy */
 static competition_state_t s_blind_next_state = COMPETITION_MANUAL;
 /* 回线后忽略横线的下一状态：取料后去靶区，放料后回源站 */
 static competition_state_t s_ignore_next_state = COMPETITION_SOURCE_TRAVEL;
-/* 取/放回零的 70/70 脱离动作刚结束：进入下一个 TRAVEL 后先按
-   station_ignore_mm 抑制站点检测，避免被本区域第 2/3 条横线再次拦停。 */
-static bool s_post_action_return;
-static bool s_station_ignore_active;
-static int64_t s_station_ignore_until_ms;
+/* 70/70 脱离后的 2 秒盲走结束时要进入的循迹方向（源/靶） */
+static competition_state_t s_forward_next_state = COMPETITION_TARGET_TRAVEL;
 /* 第三趟倒车回发车区：0 = 继续倒退找横线；1 = 已见横线，等车轮停稳后原地退 90mm */
 static uint8_t s_home_phase;
 
@@ -392,9 +389,7 @@ static void abort_locked(competition_error_t error)
     s_resume_crossing = false;
     s_pause_kind = DEBUG_STATION_NONE;
     s_z_zero_valid = false;
-    s_post_action_return = false;
-    s_station_ignore_active = false;
-    s_station_ignore_until_ms = 0;
+    s_forward_next_state = COMPETITION_TARGET_TRAVEL;
     s_home_phase = 0;
     manipulator_abort();
     chassis_stop();
@@ -420,9 +415,7 @@ static void finish_locked(void)
     s_resume_pending = false;
     s_resume_crossing = false;
     s_pause_kind = DEBUG_STATION_NONE;
-    s_post_action_return = false;
-    s_station_ignore_active = false;
-    s_station_ignore_until_ms = 0;
+    s_forward_next_state = COMPETITION_TARGET_TRAVEL;
     s_home_phase = 0;
     chassis_stop();
     chassis_set_line_station_enabled(true);
@@ -512,6 +505,16 @@ static void update_blind_move(void)
     change_state(s_blind_next_state);
 }
 
+/* 70/70 之后的 2 秒直行盲走：时间到就停车并进入 TRAVEL 循迹 */
+static void update_blind_forward(void)
+{
+    if (now_ms() - s_state_started_ms >= COMPETITION_BLIND_FORWARD_MS ||
+        !chassis_translation_active()) {
+        chassis_stop();
+        change_state(s_forward_next_state);
+    }
+}
+
 static bool enter_state(void)
 {
     s_state_entry = false;
@@ -538,16 +541,6 @@ static bool enter_state(void)
             /* 比赛由自己的站点状态机停车，关闭纯循迹的自动停车，
                避免它在回零后的横线上先把车停成 MANUAL、流程卡在 TRAVEL。 */
             chassis_set_line_station_enabled(false);
-            if (s_post_action_return) {
-                /* 70/70 脱离后先不管横线（包括全黑），直接循迹走 2 秒 */
-                s_station_ignore_active = true;
-                s_station_ignore_until_ms =
-                    now_ms() + COMPETITION_POST_RETURN_IGNORE_MS;
-            } else {
-                s_station_ignore_active = false;
-                s_station_ignore_until_ms = 0;
-            }
-            s_post_action_return = false;
             chassis_set_mode(CHASSIS_MODE_LINE);
             break;
         case COMPETITION_SOURCE_PREP:
@@ -652,6 +645,30 @@ static bool enter_state(void)
                 }
             }
             break;
+        case COMPETITION_BLIND_FORWARD: {
+            /* 70/70 已把车送到线附近：先按正常底盘速度盲走 2 秒，
+               把本区域的第 2/3 条横线全部甩到身后，再切回循迹。
+               距离只用于兜底，实际以时间到点为准。 */
+            if (!stepper_chassis_enabled()) {
+                abort_locked(COMPETITION_ERROR_CHASSIS);
+                return false;
+            }
+            float base_sps = 0.0f, lift_sps = 0.0f;
+            chassis_get_speeds(&base_sps, &lift_sps);
+            if (base_sps < 200.0f) {
+                base_sps = 200.0f;
+            }
+            float mm_per_s = mecanum_steps_to_mps((int32_t)lroundf(base_sps)) * 1000.0f;
+            float distance = mm_per_s * (COMPETITION_BLIND_FORWARD_MS / 1000.0f) + 100.0f;
+            if (distance < 100.0f) {
+                distance = 100.0f;
+            }
+            if (chassis_start_translation(0.0f, distance, base_sps) != ESP_OK) {
+                abort_locked(COMPETITION_ERROR_CHASSIS);
+                return false;
+            }
+            break;
+        }
         case COMPETITION_RETURN_HOME:
             /* 已越过原停车点：继续倒退，边走边找第一条横线。
                这段只倒车，不会进入抓取/摆放状态；找到后停车并原地再退 90mm。 */
@@ -771,17 +788,6 @@ static void update_travel(bool source)
     } else if (now_ms() - s_line_seen_ms > COMPETITION_LINE_LOST_TIMEOUT_MS) {
         abort_locked(COMPETITION_ERROR_SENSOR);
         return;
-    }
-
-    /* 回零后的 70/70 已把车送回线附近；随后不管横线（包括全黑），
-       直接循迹 2 秒，再恢复站点检测。 */
-    if (s_station_ignore_active) {
-        if (now_ms() < s_station_ignore_until_ms) {
-            return;
-        }
-        s_station_ignore_active = false;
-        s_station_ignore_until_ms = 0;
-        station_detector_reset(&s_station, now_ms());
     }
 
     uint8_t mask = line_follow_black_mask(volts);
@@ -1321,12 +1327,12 @@ static void update_manipulator_state(bool source)
         s_picked_count++;
         if (s_lap_mode) {
             /* 三趟：本趟只取 1 件。回零后按摄像头视野方向脱离：
-               视野下（底盘左）-70mm → 视野左（底盘前）+70mm，再循迹去靶区。
-               不要原路倒退：退到进站横线会再次触发抓取。 */
-            s_post_action_return = true;
+               视野下（底盘左）-70mm → 视野左（底盘前）+70mm，
+               再盲走 2 秒清出本区域横线，最后才恢复循迹去靶区。 */
+            s_forward_next_state = COMPETITION_TARGET_TRAVEL;
             start_blind_move_xy(-COMPETITION_POST_ACTION_LEFT_MM,
                                 COMPETITION_POST_ACTION_FORWARD_MM,
-                                COMPETITION_TARGET_TRAVEL);
+                                COMPETITION_BLIND_FORWARD);
             return;
         }
         if (s_batch_picks > 0) {
@@ -1366,11 +1372,11 @@ static void update_manipulator_state(bool source)
                 return;
             }
             /* 摆放同理：回零后视野下（底盘左）-70mm → 视野左（底盘前）+70mm，
-               再循迹回源站。不要原路倒退，否则会再次触发摆放/站点。 */
-            s_post_action_return = true;
+               再盲走 2 秒清出本区域横线，最后恢复循迹回源站。 */
+            s_forward_next_state = COMPETITION_SOURCE_TRAVEL;
             start_blind_move_xy(-COMPETITION_POST_ACTION_LEFT_MM,
                                 COMPETITION_POST_ACTION_FORWARD_MM,
-                                COMPETITION_SOURCE_TRAVEL);
+                                COMPETITION_BLIND_FORWARD);
             return;
         }
         if (s_placed_count >= 3) {
@@ -1519,6 +1525,9 @@ static void competition_update(void)
         case COMPETITION_BLIND_MOVE:
             update_blind_move();
             break;
+        case COMPETITION_BLIND_FORWARD:
+            update_blind_forward();
+            break;
         case COMPETITION_RETURN_HOME:
             update_return_home();
             break;
@@ -1616,9 +1625,7 @@ esp_err_t competition_start(void)
         s_place_mode = false;
         s_blind_arrived = false;
         s_search_moving = false;
-        s_post_action_return = false;
-        s_station_ignore_active = false;
-        s_station_ignore_until_ms = 0;
+        s_forward_next_state = COMPETITION_TARGET_TRAVEL;
         s_home_phase = 0;
         s_picked_count = 0;
         s_placed_count = 0;
@@ -1672,9 +1679,7 @@ static esp_err_t start_pick_batch(uint8_t picks)
         s_place_mode = false;
         s_blind_arrived = false;
         s_search_moving = false;
-        s_post_action_return = false;
-        s_station_ignore_active = false;
-        s_station_ignore_until_ms = 0;
+        s_forward_next_state = COMPETITION_TARGET_TRAVEL;
         s_home_phase = 0;
         s_picked_count = 0;
         s_placed_count = 0;
@@ -2084,8 +2089,8 @@ const char *competition_state_name(competition_state_t state)
         "SOURCE_PREP", "SOURCE_IDENTIFY", "SOURCE_ALIGN", "SOURCE_PICK_LOAD",
         "TARGET_TRAVEL", "TARGET_BRAKE", "TARGET_IDENTIFY", "TARGET_ALIGN",
         "TARGET_SELECT", "TARGET_PLACE", "PLACE_READY", "PLACE_ONE",
-        "PLACE_STOW", "BLIND_MOVE", "IGNORE_LINES", "RETURN_HOME", "DEBUG_PAUSE",
-        "FINISHED", "ABORTED",
+        "PLACE_STOW", "BLIND_MOVE", "BLIND_FORWARD", "IGNORE_LINES",
+        "RETURN_HOME", "DEBUG_PAUSE", "FINISHED", "ABORTED",
     };
     return (state <= COMPETITION_ABORTED) ? names[state] : "UNKNOWN";
 }

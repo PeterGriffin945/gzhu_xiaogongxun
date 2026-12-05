@@ -429,8 +429,8 @@ letter-spacing:0;text-transform:none}
         收臂同样左 70 / 前 70 → 下一趟；第三趟放完倒退越过停车点，
         见第一条横线后原地后退 90mm 停车（不抓料）。
         每趟只取 1 件、放 1 件。<br>
-        这两段 70mm 用位置模式；随后立即恢复循迹，<b>前 2 秒不判横线（含全黑）</b>，
-        2 秒后再恢复正常站点停车。<br>
+        这两段 70mm 用位置模式；走完后<b>先盲走 2 秒</b>（按正常底盘速度直行，
+        不看横线、不循迹），2 秒结束才自动切回循迹，之后正常识别下一站横线。<br>
         一键抓取在 SOURCE_IDENTIFY（盲走后找不到物料时，先朝偶发 detected 方向
         做 10mm 小步试探，再做左右 25mm / 前后 30mm 的四向十字微扫）和
         SOURCE_ALIGN 阶段会驱动底盘，请保持周围安全；
@@ -672,8 +672,8 @@ letter-spacing:0;text-transform:none}
         靶区 = <b>tenter + (n-1)×tstep</b> mm（正=前进）。<br>
         取料回零后：<b>视野下 = 底盘左 70mm</b> → <b>视野左 = 底盘前 70mm</b>；<br>
         放料回零后同样左 70 / 前 70。<br>
-        然后立即恢复循迹；<b>前 2 秒不判横线（包括全是黑线）</b>，
-        直接往前冲；2 秒后站点检测才重新生效，下一区域的第一条黑线才会停车。<br>
+        走完后<b>先盲走 2 秒</b>（正常底盘速度直行，不看横线、不循迹），
+        2 秒结束才自动进入循迹；之后下一区域的第一条横线才会停车。<br>
         第三趟放完：先倒退 <b>3×sstep + 70mm</b> 到原停车点，<b>不停车</b>，
         继续倒退找第一条横线；看到横线后<b>不抓料</b>，原地再后退 <b>90mm</b> 停车。
       </div>
@@ -2141,7 +2141,7 @@ function renderParams(j) {
     `source_enter_mm = ${v("senter")}   # 源站第一件前进 mm（sside/sfwd 为 0 时用）`,
     `target_enter_mm = ${v("tenter")}   # 靶区第一件前进 mm`,
     `target_step_mm  = ${v("tstep")}    # 靶区圆环间距 mm`,
-    `station_ignore_mm = ${v("signore")} # 旧字段；回零后现在固定忽略 2s`,
+    `station_ignore_mm = ${v("signore")} # 旧字段；回零后改为固定盲走 2s`,
     "",
     `material_target_cx = ${v("mcx")}  material_target_cy = ${v("mcy")}`,
     `vision_tolerance_px = ${v("tol")}  vision_min_confidence = ${v("minconf")}`,
@@ -2390,6 +2390,9 @@ function renderComp(j) {
           const carrying = (j.picked || 0) > (j.placed || 0);
           progressText = `第 ${lapNo}/3 趟：` +
             (carrying ? "盲走到靶区圆环 / 回零脱离…" : "盲走到物料 / 回零脱离…");
+        } else if (j.state === "BLIND_FORWARD") {
+          progressText = `第 ${lapNo}/3 趟：70/70 后盲走 2 秒（不看横线），` +
+            "随后自动恢复循迹…";
         } else if (j.state === "IGNORE_LINES") {
           progressText = `第 ${lapNo}/3 趟：左/前 70mm 脱离（旧状态）…`;
         } else if (j.state === "TARGET_TRAVEL" || j.state === "TARGET_BRAKE") {

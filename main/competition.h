@@ -31,6 +31,7 @@ typedef enum {
     COMPETITION_PLACE_ONE,     /* 从托盘取 1 个物料放到 0° 地面 */
     COMPETITION_PLACE_STOW,    /* 摆放完成：回零位（底座 90°） */
     COMPETITION_BLIND_MOVE,    /* 离开/返回黑线的定步盲走 */
+    COMPETITION_BLIND_FORWARD, /* 70/70 后盲走固定时间，再切回循迹 */
     COMPETITION_IGNORE_LINES,  /* 取放回线后直行忽略同区域后续横线 */
     COMPETITION_RETURN_HOME,   /* 第三趟倒车：越过停车点找第一条横线，再后退 90mm */
     COMPETITION_DEBUG_PAUSE,   /* 逢横线即停：等待 Web 人工抓取 */
